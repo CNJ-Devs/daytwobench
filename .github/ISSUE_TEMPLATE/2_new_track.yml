@@ -1,0 +1,27 @@
+name: New Track Proposal
+description: Propose a new long-horizon benchmark track (greenfield or brownfield)
+labels: ["track"]
+body:
+  - type: textarea
+    id: domain
+    attributes:
+      label: Repository & Domain
+      description: Greenfield or brownfield fork (include pinned upstream repo and commit if brownfield), primary language stack, and why it exercises realistic post-Day-One evolution.
+    validations:
+      required: true
+  - type: textarea
+    id: arc
+    attributes:
+      label: Evolution Pressures & Verification
+      description: Planned task progression, offline deterministic in-process doubles, and black-box or hybrid grading strategy.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Baseline Requirements
+      options:
+        - label: Runs 100% offline with zero external runtime dependencies or sockets
+          required: true
+        - label: Based on a fresh repository (not cloned or renamed from an existing track)
+          required: true

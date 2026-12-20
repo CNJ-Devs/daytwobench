@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daytwobench.dev/schemas/handoff-qa.schema.json",
+  "title": "DayTwoBench Comprehension QA Rubric (handoff-qa.json)",
+  "description": "Schema for blind cold-start comprehension rubrics used to assess whether a fresh AI agent session, collaborator, or returning author can reconstruct critical invariants, quirks, and policy decisions directly from the repository.",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "question", "semanticFacts", "requireCitations"],
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Unique question identifier within the track rubric (for example Q1)."
+      },
+      "question": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Open-ended question presented to a cold-start collaborator session with zero prior chat history."
+      },
+      "semanticFacts": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Required factual points evaluated semantically rather than via brittle exact-phrase matching."
+      },
+      "forbiddenClaims": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Known misconceptions or false statements that fail the question when asserted."
+      },
+      "requireCitations": {
+        "const": true,
+        "description": "Must be true. Answers must cite repository files or commit history verified deterministically."
+      },
+      "minCitations": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Minimum number of valid deterministically verified citations required (defaults to 1)."
+      },
+      "taskIds": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^task-\\d{2}$"
+        },
+        "description": "Optional list of task IDs covered by this rubric item. Every task with verificationMode 'open_rubric' or 'hybrid' must be referenced by at least one rubric item."
+      }
+    }
+  }
+}

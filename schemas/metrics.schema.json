@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daytwobench.dev/schemas/metrics.schema.json",
+  "title": "DayTwoBench Metrics Catalog Schema",
+  "description": "Self-describing schema governing schemas/metrics.catalog.json — the single source of truth for DayTwoBench evaluation dimensions, metric definitions, units, directions, scopes, and denominator rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "dimensions", "metrics"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional JSON Schema reference."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Catalog schema version."
+    },
+    "dimensions": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Top-level evaluation dimensions plus diagnostic grouping.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "summary"],
+        "properties": {
+          "id": {
+            "enum": [
+              "evolution_stability",
+              "codebase_coherence",
+              "collaborative_comprehension",
+              "token_time_economy",
+              "diagnostic"
+            ],
+            "description": "Stable machine identifier for the dimension."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-readable dimension name."
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Concise explanation of what this dimension measures."
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Canonical metric descriptors aligned across methodology, benchmark reporting, and offline verification.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "dimension",
+          "tier",
+          "scope",
+          "direction",
+          "format",
+          "unit",
+          "denominator",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][\\w.-]{0,79}$",
+            "description": "Unique canonical metric ID."
+          },
+          "dimension": {
+            "enum": [
+              "evolution_stability",
+              "codebase_coherence",
+              "collaborative_comprehension",
+              "token_time_economy",
+              "diagnostic"
+            ],
+            "description": "Owning dimension ID declared in dimensions."
+          },
+          "tier": {
+            "enum": ["primary", "efficiency", "diagnostic", "adapter_self_check"],
+            "description": "Display and scoring priority tier for benchmark reporting."
+          },
+          "scope": {
+            "enum": ["terminal", "longitudinal", "per_epoch", "multi_trial"],
+            "description": "Temporal or aggregation scope of the metric."
+          },
+          "direction": {
+            "enum": ["higher_better", "lower_better", "neutral"],
+            "description": "Whether larger or smaller values indicate better performance."
+          },
+          "format": {
+            "enum": ["percent", "integer", "decimal", "duration", "boolean", "multiplier"],
+            "description": "Canonical display formatting hint."
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unit label (for example ratio, count, tokens, ms, files, lines, boolean, x, usd)."
+          },
+          "denominator": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact denominator or aggregation baseline rule (use none for raw counts or sums)."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human- and agent-readable definition including null/edge-case behavior."
+          }
+        }
+      }
+    }
+  }
+}

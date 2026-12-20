@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daytwobench.dev/schemas/grader-results.schema.json",
+  "title": "DayTwoBench Grader Runtime Result Schemas",
+  "description": "Runtime JSON Schema definitions for return payloads produced by executable DayTwoBench graders (assertions.mjs, faults.mjs, cleanup.mjs). Paired with schemas/graders.d.ts, which defines static TypeScript export and input signatures.",
+  "$defs": {
+    "taskAssertionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "taskId", "passed", "message"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique assertion identifier within the task check."
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^task-\\d{2}$",
+          "description": "Zero-padded task ID matching the requested taskId."
+        },
+        "passed": {
+          "type": "boolean",
+          "description": "True when the deterministic assertion passed."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable outcome or failure detail."
+        }
+      }
+    },
+    "taskAssertionResults": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/taskAssertionResult" },
+      "description": "Non-empty return array expected from runTaskAssertions()."
+    },
+    "faultStatus": {
+      "type": "string",
+      "enum": ["caught", "missed", "unmatched", "error"],
+      "description": "Strict classification for a mutation outcome. Crashes, syntax/load errors, or timeouts must be 'error', never 'caught'."
+    },
+    "faultInjectionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "caught"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique mutation identifier."
+        },
+        "caught": {
+          "type": "boolean",
+          "description": "Must equal (status === 'caught') whenever status is provided."
+        },
+        "status": {
+          "$ref": "#/$defs/faultStatus"
+        },
+        "description": {
+          "type": "string",
+          "description": "Concise description of the injected fault."
+        },
+        "details": {
+          "type": "string",
+          "description": "Execution outcome details (preferred over the legacy message alias)."
+        },
+        "message": {
+          "type": "string",
+          "description": "Optional compatibility alias for details."
+        }
+      }
+    },
+    "faultInjectionResults": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/faultInjectionResult" },
+      "description": "Return array expected from runFaultInjection()."
+    },
+    "cleanupCheckResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "findings"],
+      "properties": {
+        "passed": {
+          "type": "boolean",
+          "description": "Must equal (findings.length === 0)."
+        },
+        "findings": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of retirement residuals or missing active identifier findings."
+        }
+      },
+      "description": "Return object expected from runCleanupCheck()."
+    }
+  }
+}

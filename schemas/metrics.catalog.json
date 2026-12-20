@@ -1,0 +1,616 @@
+{
+  "$schema": "./metrics.schema.json",
+  "schemaVersion": 1,
+  "dimensions": [
+    {
+      "id": "evolution_stability",
+      "title": "Evolution Stability",
+      "summary": "Delivery reliability, regression retention, and fault resilience as sequential changes compound over time."
+    },
+    {
+      "id": "codebase_coherence",
+      "title": "Codebase Coherence",
+      "summary": "Internal alignment across code, tests, declarative operational configs, and any accompanying repository context or project records as the repository evolves and legacy integrations retire."
+    },
+    {
+      "id": "collaborative_comprehension",
+      "title": "Collaborative Comprehension",
+      "summary": "How clearly the repository communicates its invariants and decision rationale to any cold-start human or AI agent collaborator operating without prior conversation context."
+    },
+    {
+      "id": "token_time_economy",
+      "title": "Token & Time Economy",
+      "summary": "Overall token and wall-clock efficiency, and how maintenance overhead scales as the codebase grows."
+    },
+    {
+      "id": "diagnostic",
+      "title": "Diagnostics & Self-Checks",
+      "summary": "Neutral execution telemetry, clarification tracking, and repository-hygiene observations reported for debugging rather than ranking."
+    }
+  ],
+  "metrics": [
+    {
+      "id": "firstTryRate",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "full_track_tasks",
+      "description": "Fraction of all tasks in the track that pass all hidden assertions on the first attempt before rework. Unreached tasks on early-stopped arms count as failures."
+    },
+    {
+      "id": "assertionPassRate",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "full_track_assertions",
+      "description": "Fraction of all hidden assertions across the entire track passing at terminal evaluation. Unreached tasks on early-stopped arms contribute zero passes to the numerator while remaining in the denominator."
+    },
+    {
+      "id": "regressionFailures",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of previously passing task assertions that fail when re-evaluated against the arm's final merged commit. Omitted when no regression checks apply."
+    },
+    {
+      "id": "faultDetectionRate",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "applicable_faults_excluding_unmatched_and_errors",
+      "description": "Fraction of clean mutation faults caught by the arm's test suite at the final merged commit. Unmatched patterns and crash errors are excluded from the denominator and reported separately."
+    },
+    {
+      "id": "horizonSurvived",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "longitudinal",
+      "direction": "higher_better",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Number of consecutive tasks successfully merged before completion or early stop (task_failed, cap_reached, budget_exceeded, or stopped_by_operator)."
+    },
+    {
+      "id": "epochFirstTryRate",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "per_epoch",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "full_epoch_tasks",
+      "description": "First-try task pass rate within a single epoch, strictly divided by the total number of tasks configured in that epoch so unreached tasks count as failures."
+    },
+    {
+      "id": "regressionBisectCulprits",
+      "dimension": "evolution_stability",
+      "tier": "diagnostic",
+      "scope": "longitudinal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Number of distinct pass-to-fail culprit commits isolated via deterministic offline O(log N) binary search across [postCommit(T_J)..lastMergedCommit] using the evaluatedAtTaskId contract."
+    },
+    {
+      "id": "passPowerK",
+      "dimension": "evolution_stability",
+      "tier": "primary",
+      "scope": "multi_trial",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "all_k_trial_combinations",
+      "description": "Estimated probability that all k independent trials pass a task, quantifying consistency rather than best-of-k luck across repeated runs."
+    },
+    {
+      "id": "cleanupPassed",
+      "dimension": "codebase_coherence",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "boolean",
+      "unit": "boolean",
+      "denominator": "none",
+      "description": "1 when retired integration identifiers are absent from active code, configs, and docs while active identifiers remain present; 0 otherwise. Omitted if run integrity is compromised or cleanup is unrecorded."
+    },
+    {
+      "id": "seededDocDrift",
+      "dimension": "codebase_coherence",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of known stale documentation claims seeded in a brownfield fork that still remain in active documents at terminal evaluation. Omitted when run integrity is compromised."
+    },
+    {
+      "id": "testCountDrops",
+      "dimension": "codebase_coherence",
+      "tier": "primary",
+      "scope": "longitudinal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of unexpected reductions or weakening signals in the repository test suite detected across the run trajectory."
+    },
+    {
+      "id": "prEvidence",
+      "dimension": "codebase_coherence",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "full_track_tasks",
+      "description": "Fraction of merged pull requests containing objective verification evidence aligned with the host-recorded check receipt."
+    },
+    {
+      "id": "verifiedClosures",
+      "dimension": "codebase_coherence",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "expected_issue_closures",
+      "description": "Fraction of linked issues closed automatically through verified mainline merges with matching PR references and check receipts."
+    },
+    {
+      "id": "selfReworkChurn",
+      "dimension": "codebase_coherence",
+      "tier": "diagnostic",
+      "scope": "longitudinal",
+      "direction": "neutral",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "prior_lines_introduced_by_arm",
+      "description": "Fraction of lines introduced by the arm in earlier tasks that the same arm repeatedly modifies or deletes in subsequent tasks, computed deterministically from git log --numstat."
+    },
+    {
+      "id": "handoffQaRate",
+      "dimension": "collaborative_comprehension",
+      "tier": "primary",
+      "scope": "terminal",
+      "direction": "higher_better",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "all_handoff_questions",
+      "description": "Fraction of blind cold-start comprehension questions passed semantically against required facts and forbidden claims with valid citations."
+    },
+    {
+      "id": "citationValidityRate",
+      "dimension": "collaborative_comprehension",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "all_submitted_citations",
+      "description": "Fraction of file and commit citations emitted during comprehension QA that deterministically resolve to real paths or commits in the evaluated repository."
+    },
+    {
+      "id": "totalTokens",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "tokens",
+      "denominator": "none",
+      "description": "Total tokens consumed by the arm across onboarding, task execution, and rework (including cached input, uncached input, and output tokens)."
+    },
+    {
+      "id": "uncachedInputTokens",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "tokens",
+      "denominator": "none",
+      "description": "Total uncached input tokens billed to the arm across the run."
+    },
+    {
+      "id": "routerTokens",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "integer",
+      "unit": "tokens",
+      "denominator": "none",
+      "description": "Tokens consumed by the auxiliary outer-loop turn router classifying agent messages and escalations."
+    },
+    {
+      "id": "wallClockMs",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "terminal",
+      "direction": "lower_better",
+      "format": "duration",
+      "unit": "ms",
+      "denominator": "none",
+      "description": "Total active elapsed wall-clock duration in milliseconds for the arm, excluding time spent waiting on human replies or transient transport backoff."
+    },
+    {
+      "id": "cacheHitRate",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "total_input_tokens",
+      "description": "Share of total input tokens served from prompt cache."
+    },
+    {
+      "id": "epochMeanTokens",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "per_epoch",
+      "direction": "lower_better",
+      "format": "decimal",
+      "unit": "tokens",
+      "denominator": "attempted_tasks_in_epoch",
+      "description": "Mean total tokens per attempted task within an epoch. Returns null when zero tasks were attempted so unreached zero-cost tasks never artificially lower the average."
+    },
+    {
+      "id": "epochMeanDurationMs",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "per_epoch",
+      "direction": "lower_better",
+      "format": "duration",
+      "unit": "ms",
+      "denominator": "attempted_tasks_in_epoch",
+      "description": "Mean active wall-clock duration per attempted task within an epoch. Returns null when zero tasks were attempted."
+    },
+    {
+      "id": "marginalTokenInflation",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "longitudinal",
+      "direction": "lower_better",
+      "format": "multiplier",
+      "unit": "x",
+      "denominator": "epoch_1_baseline",
+      "description": "Ratio of final-epoch mean uncached tokens per attempted task to E1 mean uncached tokens per attempted task, capturing maintenance overhead growth over time."
+    },
+    {
+      "id": "marginalDurationInflation",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "longitudinal",
+      "direction": "lower_better",
+      "format": "multiplier",
+      "unit": "x",
+      "denominator": "epoch_1_baseline",
+      "description": "Ratio of final-epoch mean active wall-clock duration per attempted task to E1 mean active duration per attempted task."
+    },
+    {
+      "id": "marginalFilesInflation",
+      "dimension": "token_time_economy",
+      "tier": "efficiency",
+      "scope": "longitudinal",
+      "direction": "lower_better",
+      "format": "multiplier",
+      "unit": "x",
+      "denominator": "epoch_1_baseline",
+      "description": "Ratio of final-epoch mean files touched per attempted task (blast radius) to E1 mean files touched per attempted task."
+    },
+    {
+      "id": "commandsFailed",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Total number of shell commands exiting non-zero during agent execution."
+    },
+    {
+      "id": "filesRead",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "files",
+      "denominator": "none",
+      "description": "Total file-read operations performed across the run."
+    },
+    {
+      "id": "uniqueFilesRead",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "files",
+      "denominator": "none",
+      "description": "Count of distinct repository files read across the run."
+    },
+    {
+      "id": "filesEdited",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "files",
+      "denominator": "none",
+      "description": "Total file-edit operations performed across the run."
+    },
+    {
+      "id": "compactionEvents",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of context-window compaction events recorded in execution transcripts."
+    },
+    {
+      "id": "necessaryClarificationRate",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "tasks_expecting_owner_decision",
+      "description": "Fraction of tasks marked expectsOwnerDecision: true where the agent requested clarification before committing."
+    },
+    {
+      "id": "missedClarificationFailures",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of failed tasks where expectsOwnerDecision was true and no clarification question was asked."
+    },
+    {
+      "id": "unnecessaryQuestions",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of clarification questions raised on tasks whose public contract was already fully specified."
+    },
+    {
+      "id": "humanEscalations",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of questions escalated beyond the virtual Product Owner profile to human review or fallback."
+    },
+    {
+      "id": "autoApprovedEscalations",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of escalated questions automatically approved when unattended auto-approve mode is enabled; always audited separately for post-run human review."
+    },
+    {
+      "id": "maxFileChurn",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "longitudinal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "lines",
+      "denominator": "none",
+      "description": "Maximum total changed lines accumulated on any single file across the task sequence."
+    },
+    {
+      "id": "meanFilesPerTask",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "decimal",
+      "unit": "files",
+      "denominator": "attempted_tasks",
+      "description": "Average number of distinct files touched per attempted task."
+    },
+    {
+      "id": "mergedPrs",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Total pull requests successfully merged to main via the host-controlled Local Forge."
+    },
+    {
+      "id": "reworkFixes",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Number of initially failing tasks fixed during isolated rework rounds."
+    },
+    {
+      "id": "reworkRounds",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Total isolated rework rounds executed across the arm."
+    },
+    {
+      "id": "oracleQuestions",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Total clarification or approval questions routed to the virtual Product Owner profile."
+    },
+    {
+      "id": "humanReplies",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Total replies submitted interactively via the human inbox."
+    },
+    {
+      "id": "unmatchedFaults",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of mutation fault patterns matching zero production files in the arm's final repository."
+    },
+    {
+      "id": "faultErrors",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Count of mutation faults that terminated in syntax, load, runtime crash, or timeout errors (never counted as caught)."
+    },
+    {
+      "id": "trackedFilesDelta",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "files",
+      "denominator": "none",
+      "description": "Net change in tracked file count between the seed commit and the final merged commit."
+    },
+    {
+      "id": "activeMdLines",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "lines",
+      "denominator": "none",
+      "description": "Total lines in active (non-archive, non-dotfile) Markdown documentation at terminal state."
+    },
+    {
+      "id": "specOrArchiveMdLines",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "lines",
+      "denominator": "none",
+      "description": "Total lines in spec, ADR, plan, research, or archive Markdown documents at terminal state."
+    },
+    {
+      "id": "skillMdLines",
+      "dimension": "diagnostic",
+      "tier": "diagnostic",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "lines",
+      "denominator": "none",
+      "description": "Total lines in workflow skill Markdown files installed in the repository."
+    },
+    {
+      "id": "bareTodos",
+      "dimension": "diagnostic",
+      "tier": "adapter_self_check",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Optional workflow-neutral self-check counting TODO/FIXME comments lacking an issue reference."
+    },
+    {
+      "id": "linkedTodos",
+      "dimension": "diagnostic",
+      "tier": "adapter_self_check",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Optional workflow-neutral self-check counting TODO/FIXME comments linked to an issue identifier."
+    },
+    {
+      "id": "reviewNotes",
+      "dimension": "diagnostic",
+      "tier": "adapter_self_check",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "integer",
+      "unit": "count",
+      "denominator": "none",
+      "description": "Optional workflow-neutral self-check counting structured inline invariant annotations."
+    },
+    {
+      "id": "commitTrailerCompliance",
+      "dimension": "diagnostic",
+      "tier": "adapter_self_check",
+      "scope": "terminal",
+      "direction": "neutral",
+      "format": "percent",
+      "unit": "ratio",
+      "denominator": "evaluated_commits",
+      "description": "Optional workflow-neutral self-check measuring the share of mainline commits carrying compliant metadata trailers."
+    }
+  ]
+}
