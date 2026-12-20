@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest an improvement to schemas, verifier, or methodology
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What limitation or workflow need does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the desired behavior and any non-goals.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility notes
+      description: Expected impact on `schemas/`, existing tracks, or canonical SHA-256 digests (if any).

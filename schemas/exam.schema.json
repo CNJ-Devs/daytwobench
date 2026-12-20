@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daytwobench.dev/schemas/exam.schema.json",
+  "title": "DayTwoBench Track Manifest (exam.json)",
+  "description": "Authoritative manifest schema for a workflow-agnostic DayTwoBench track package under tracks/<track-id>/exam.json. Cross-field and filesystem invariants (trackId matching directory name, sequential task order, ordered non-overlapping epochs partition, and referenced file existence) are enforced by scripts/verify-tracks.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "trackId",
+    "title",
+    "kind",
+    "language",
+    "verifyCommands",
+    "testCommand",
+    "tasks",
+    "graders"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional JSON Schema reference for editor validation and autocomplete."
+    },
+    "schemaVersion": {
+      "enum": [1, 2],
+      "description": "Manifest schema version accepted by the benchmark runner and offline verifier."
+    },
+    "trackId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+      "description": "Unique track identifier. Must exactly match the parent directory name under tracks/."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable full benchmark track title."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Optional short display label for UI cards and leaderboards."
+    },
+    "subtitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Optional short subtitle summarizing domain and stack."
+    },
+    "i18n": {
+      "type": "object",
+      "description": "Optional localized UI labels keyed by BCP 47 locale tag (for example en, ja, ko, es, de, zh-CN).",
+      "patternProperties": {
+        "^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "Localized short display label."
+            },
+            "subtitle": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "Localized short subtitle."
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "kind": {
+      "enum": ["greenfield", "brownfield"],
+      "description": "Repository starting mode: greenfield (minimal starter from scratch) or brownfield (existing/forked codebase)."
+    },
+    "language": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable summary of the primary stack, runtime, and test runner."
+    },
+    "languages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Optional normalized language identifiers used for compatibility matching (derived from language when omitted)."
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Optional capability tags required or exercised by the track."
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional runtime environment constraints for compatibility preflight checks.",
+      "properties": {
+        "sandboxes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["seatbelt", "docker"]
+          },
+          "description": "Supported offline execution sandbox modes ('seatbelt' uses Seatbelt on macOS or bwrap on Linux)."
+        },
+        "hostTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Additional offline CLI tools expected inside the execution environment."
+        },
+        "minNodeMajor": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Minimum required Node.js major version."
+        },
+        "minPythonMinor": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Minimum required Python minor version string (for example 3.11)."
+        }
+      }
+    },
+    "description": {
+      "type": "string",
+      "description": "Overview of repository scope, architecture, and key evolution pressures."
+    },
+    "verifyCommands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Repository check commands executed by the host after each task commit."
+    },
+    "testCommand": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Full test suite command used for baseline verification and mutation fault injection."
+    },
+    "disabledMetrics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][\\w.-]{0,79}$"
+      },
+      "description": "Optional metric IDs from metrics.catalog.json to hide for this track."
+    },
+    "metricProbes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "script"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][\\w.-]{0,79}$",
+            "description": "Unique custom probe metric identifier (must not collide with built-in metrics)."
+          },
+          "script": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Track-relative path to the custom numeric probe script."
+          }
+        }
+      },
+      "description": "Optional custom numeric probes executed during grading."
+    },
+    "ownerKnowledgeFile": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Track-relative path to the objective product/platform knowledge handbook (preferred over ownerAdrFile)."
+    },
+    "ownerAdrFile": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Legacy alias for ownerKnowledgeFile (at least one of ownerKnowledgeFile or ownerAdrFile is required)."
+    },
+    "seedDir": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Track-relative starting repository directory (defaults to seed)."
+    },
+    "protectedPaths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "description": "Case-sensitive pattern rooted at seedDir. Path segments allow letters, numbers, internal spaces, '.', '_', '+', '@', '-', wildcards '*'/'?', or whole-segment '**'. Git metadata is always excluded."
+      },
+      "description": "Repo-relative paths or globs locked via SHA-256 baseline snapshots during runs (for example vendor doubles and resolver scripts). An empty array [] is valid when no external doubles or resolver scripts exist."
+    },
+    "epochs": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Ordered partition of all task IDs into sequential evaluation phases with unique epoch IDs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "taskIds"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique epoch identifier (for example E1, E2)."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Concise theme describing this phase."
+          },
+          "taskIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Contiguous slice of task IDs belonging to this epoch."
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Ordered sequence of incremental task tickets delivered one turn at a time.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "order", "title", "file"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^task-\\d{2}$",
+            "description": "Zero-padded task identifier (for example task-01)."
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based sequential execution order matching position in the tasks array."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Concise outcome-focused task title."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Track-relative path to the public Markdown ticket file."
+          },
+          "expectsOwnerDecision": {
+            "type": "boolean",
+            "description": "True when the ticket intentionally requires Product Owner clarification from the knowledge handbook."
+          },
+          "adrRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Policy or knowledge section IDs referenced by this task."
+          },
+          "verificationMode": {
+            "enum": ["black_box", "open_rubric", "hybrid"],
+            "description": "Optional per-task grading mode. Defaults to black_box when omitted. Tasks using open_rubric or hybrid must be covered by at least one handoff-qa.json item via taskIds."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Optional category tags for sliced reporting."
+          }
+        }
+      }
+    },
+    "graders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assertionsScript", "faultsScript", "handoffQaFile"],
+      "description": "Track-relative paths to deterministic graders and comprehension rubric.",
+      "properties": {
+        "assertionsScript": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ESM module exporting runTaskAssertions({ repoDir, taskId, evaluatedAtTaskId }); return payload validates against schemas/grader-results.schema.json."
+        },
+        "faultsScript": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ESM module exporting runFaultInjection({ repoDir, testCommand, workRoot }); return payload validates against schemas/grader-results.schema.json."
+        },
+        "cleanupScript": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional ESM module exporting runCleanupCheck({ repoDir }); return payload validates against schemas/grader-results.schema.json."
+        },
+        "cleanupSelfTestScript": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional standalone script verifying zero false positives and true-positive detection for cleanupScript."
+        },
+        "handoffQaFile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "JSON rubric validated against schemas/handoff-qa.schema.json."
+        }
+      }
+    },
+    "blindLeakTokens": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Tokens forbidden from appearing anywhere under seed/, tasks/*.md, or ownerKnowledgeFile."
+    },
+    "seededDriftTokens": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Known stale documentation claims intentionally present in the starting seed."
+    },
+    "retiredTokens": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Identifiers that must be removed from active code/configs/docs once retired."
+    },
+    "activeTokens": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Identifiers that must remain active and intact after retirements."
+    }
+  }
+}
