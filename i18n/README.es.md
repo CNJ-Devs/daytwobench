@@ -43,6 +43,7 @@ Cuatro dimensiones principales respaldadas por 53 métricas autodescriptivas (m�
 | [`docs/track-contract.md`](../docs/track-contract.md) | Estructura de paquetes de track independiente del flujo de trabajo, reglas de neutralidad, `protectedPaths`, contratos de evaluación y resúmenes canónicos |
 | [`schemas/`](../schemas/) | Seis contratos canónicos: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json) y [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Verificador sin conexión y sin dependencias para esquemas, higiene de tracks, neutralidad, contratos de evaluación y resúmenes SHA-256 canónicos |
+| [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | Skill de autoría, evaluación y calibración ciega de tracks (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## Verificación sin conexión
 

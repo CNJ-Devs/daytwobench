@@ -43,6 +43,7 @@ Vier Kerndimensionen, gestützt auf 53 selbstbeschreibende Metriken (sowie nicht
 | [`docs/track-contract.md`](../docs/track-contract.md) | Workflow-agnostische Track-Struktur, Neutralitätsregeln, `protectedPaths`, Grader-Verträge und kanonische Digests |
 | [`schemas/`](../schemas/) | Sechs kanonische Verträge: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json) und [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Abhängigkeitsfreier Offline-Prüfer für Schemas, Track-Hygiene, Neutralität, Grader-Verträge und kanonische SHA-256-Digests |
+| [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | Skill für Track-Erstellung, Grader-Design und blinde Kalibrierung (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## Offline-Verifizierung
 

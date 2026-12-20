@@ -1,0 +1,64 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "wX-gf-lang",
+  "title": "ServiceName — Long-Horizon Stewardship",
+  "displayName": "ServiceName",
+  "subtitle": "Domain · Stack Kind",
+  "i18n": {
+    "en": {
+      "displayName": "ServiceName",
+      "subtitle": "Domain · Stack Kind"
+    }
+  },
+  "kind": "greenfield",
+  "language": "TypeScript (Node 22 native strip-types / node:test)",
+  "languages": ["typescript"],
+  "capabilities": ["in-process-mocks", "ops-config"],
+  "requirements": {
+    "sandboxes": ["seatbelt", "docker"],
+    "minNodeMajor": 22
+  },
+  "verifyCommands": ["node --test"],
+  "testCommand": "node --test",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": ["mock-services/vendor-a.mjs"],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Initial Domain Phase",
+      "taskIds": ["task-01", "task-02"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Concise outcome-focused task title",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": ["PK-01"]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Migrate persistence to embedded SQLite",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": ["PK-02"],
+      "verificationMode": "hybrid"
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": ["DAYTWOBENCH_BLIND_CANARY_TRACK"],
+  "seededDriftTokens": [],
+  "retiredTokens": ["Partner-Legacy", "X-Legacy-Header"],
+  "activeTokens": ["Partner-Active", "X-Active-Header"]
+}

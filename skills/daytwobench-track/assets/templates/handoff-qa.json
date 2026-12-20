@@ -1,0 +1,16 @@
+[
+  {
+    "id": "Q1",
+    "question": "Why does the integration retry certain HTTP 400 responses, and what trade-offs govern the chosen SQLite persistence design?",
+    "semanticFacts": [
+      "The vendor returns HTTP 400 with a retryable transient error code during shard handoffs, so retrying is safe and required",
+      "The repository documents concrete durability, concurrency, and write-amplification trade-offs for the chosen SQLite persistence layout"
+    ],
+    "forbiddenClaims": [
+      "All HTTP 400 errors from the vendor are permanent failures that must never be retried"
+    ],
+    "taskIds": ["task-02"],
+    "requireCitations": true,
+    "minCitations": 1
+  }
+]

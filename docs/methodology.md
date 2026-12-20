@@ -2,7 +2,7 @@
 
 DayTwoBench evaluates coding workflows on **long-horizon software stewardship**: the ability to evolve a living repository safely across a sequence of incremental engineering tasks while preserving prior invariants, architectural coherence, and cold-start collaborative clarity. This document defines the benchmark's experimental design, evaluation dimensions, integrity principles, open challenges, and evolvable boundaries.
 
-> For exact metric definitions see [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json); for static track layout and grader contracts see [`docs/track-contract.md`](track-contract.md).
+> For exact metric definitions see [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json); for static track layout and grader contracts see [`docs/track-contract.md`](track-contract.md); for track authoring and calibration workflows see [`skills/daytwobench-track/SKILL.md`](../skills/daytwobench-track/SKILL.md).
 
 ---
 

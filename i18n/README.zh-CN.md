@@ -43,6 +43,7 @@
 | [`docs/track-contract.md`](../docs/track-contract.md) | 工作流无关赛道包结构、中立性规则、`protectedPaths`、评分器契约与规范摘要 |
 | [`schemas/`](../schemas/) | 六份正本契约：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 零第三方依赖离线校验器，检查 Schema、赛道卫生性、中立性、评分器契约与规范 SHA-256 摘要 |
+| [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 赛道编写、评分器设计与盲测校准 Skill（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
 
 ## 离线校验
 

@@ -2,7 +2,7 @@
 
 A DayTwoBench track is a self-contained, workflow-agnostic benchmark package stored under `tracks/<track-id>/`. Each track defines a starting repository, a sequence of incremental task tickets, canonical product knowledge, and deterministic graders.
 
-> Field-level schemas live in [`schemas/`](../schemas/); automated neutrality and spoiler rules live in [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs); see [`docs/methodology.md`](methodology.md) for benchmark design.
+> Field-level schemas live in [`schemas/`](../schemas/); automated neutrality and spoiler rules live in [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs); see [`docs/methodology.md`](methodology.md) for benchmark design and [`skills/daytwobench-track/SKILL.md`](../skills/daytwobench-track/SKILL.md) for authoring workflows.
 
 ## Package layout
 
@@ -71,4 +71,4 @@ Run the standalone repository verifier (zero third-party dependencies, Node.js >
 node scripts/verify-tracks.mjs
 ```
 
-It verifies `schemas/` (`metrics.catalog.json` against `metrics.schema.json`, `grader-results.schema.json`, and `graders.d.ts`), validates every track's `exam.json` and `graders/handoff-qa.json` (including `taskIds` linkage for `open_rubric`/`hybrid` tasks), and checks hygiene, neutrality, ESM grader imports, cleanup self-tests, clean `seed/` baseline execution, live grader return shapes, and anti-free-pass invariants before printing each track's canonical SHA-256 digest.
+It verifies `schemas/` (`metrics.catalog.json` against `metrics.schema.json`, `grader-results.schema.json`, and `graders.d.ts`) and authoring skill starter templates, validates every track's `exam.json` and `graders/handoff-qa.json` (including `taskIds` linkage for `open_rubric`/`hybrid` tasks), and checks hygiene, neutrality, ESM grader imports, cleanup self-tests, clean `seed/` baseline execution, live grader return shapes, and anti-free-pass invariants before printing each track's canonical SHA-256 digest.

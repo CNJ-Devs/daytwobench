@@ -346,7 +346,132 @@ function loadAndVerifySchemas() {
   if (!gradersDtsStat || gradersDtsStat.isSymbolicLink() || !gradersDtsStat.isFile() || gradersDtsStat.size === 0) {
     errors.push('schemas/graders.d.ts must exist as a non-empty regular file');
   }
-  return { examSchema, handoffQaSchema, graderResultsSchema, metricsCatalog, errors };
+  let hasSkillTemplates = false;
+  const skillDir = path.join(REPO_ROOT, 'skills', 'daytwobench-track');
+  if (fs.existsSync(skillDir)) {
+    hasSkillTemplates = true;
+    errors.push(...verifySkillTemplates(skillDir, { examSchema, handoffQaSchema }));
+  }
+  return { examSchema, handoffQaSchema, graderResultsSchema, metricsCatalog, hasSkillTemplates, errors };
+}
+
+function validateTasksAndEpochs(tasks, epochs, { prefix = '', validateTaskFields = null } = {}) {
+  const errors = [];
+  const taskIds = [];
+  const knownTaskIds = new Set();
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (!t || typeof t !== 'object') {
+      if (validateTaskFields) errors.push(`tasks[${i}] must be an object`);
+      continue;
+    }
+    if (validateTaskFields) {
+      if (typeof t.id !== 'string' || !TASK_ID_RE.test(t.id)) {
+        errors.push(`tasks[${i}].id invalid: ${JSON.stringify(t.id)}`);
+      } else if (knownTaskIds.has(t.id)) {
+        errors.push(`${prefix}duplicate task id: ${t.id}`);
+      } else {
+        knownTaskIds.add(t.id);
+        taskIds.push(t.id);
+      }
+      if (t.order !== i + 1) {
+        errors.push(`${prefix}task ${t.id} order mismatch: expected ${i + 1}, got ${t.order}`);
+      }
+      errors.push(...validateTaskFields(t));
+    } else {
+      if (t.order !== i + 1) {
+        errors.push(`${prefix}task ${t.id} order mismatch: expected ${i + 1}, got ${t.order}`);
+      }
+      if (typeof t.id === 'string') {
+        if (knownTaskIds.has(t.id)) {
+          errors.push(`${prefix}duplicate task id: ${t.id}`);
+        } else {
+          knownTaskIds.add(t.id);
+          taskIds.push(t.id);
+        }
+      }
+    }
+  }
+  if (epochs !== undefined) {
+    const epochErr = validateEpochs(epochs, taskIds);
+    if (epochErr) errors.push(`${prefix}${epochErr}`);
+  }
+  return { taskIds, knownTaskIds, errors };
+}
+
+function validateTaskIdCoverage(tasks, knownTaskIds, qa, { qaLabel, missingCoverageMessage }) {
+  const errors = [];
+  const coveredTaskIds = new Set();
+  if (Array.isArray(qa)) {
+    for (let i = 0; i < qa.length; i++) {
+      const item = qa[i];
+      if (!item || typeof item !== 'object' || !Array.isArray(item.taskIds)) continue;
+      for (const tid of item.taskIds) {
+        if (typeof tid !== 'string') continue;
+        if (!knownTaskIds.has(tid)) {
+          errors.push(`${qaLabel}[${i}].taskIds references unknown taskId "${tid}"`);
+        } else {
+          coveredTaskIds.add(tid);
+        }
+      }
+    }
+  }
+  for (const task of tasks) {
+    const mode = task?.verificationMode ?? 'black_box';
+    if ((mode === 'open_rubric' || mode === 'hybrid') && !coveredTaskIds.has(task.id)) {
+      errors.push(missingCoverageMessage(task, mode));
+    }
+  }
+  return errors;
+}
+
+function verifySkillTemplates(skillDir, schemas) {
+  const errors = [];
+  const tplDir = path.join(skillDir, 'assets', 'templates');
+  const readRegularJson = (name) => {
+    const full = path.join(tplDir, name);
+    const st = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+      errors.push(`skill template missing or non-regular file: assets/templates/${name}`);
+      return null;
+    }
+    try {
+      return JSON.parse(fs.readFileSync(full, 'utf8'));
+    } catch (err) {
+      errors.push(`invalid JSON in assets/templates/${name}: ${err.message}`);
+      return null;
+    }
+  };
+
+  const tplExam = readRegularJson('exam.json');
+  const tplQa = readRegularJson('handoff-qa.json');
+
+  let knownTaskIds = new Set();
+  if (tplExam !== null) {
+    errors.push(...validateJsonSchema(schemas.examSchema, tplExam, 'assets/templates/exam.json'));
+    if (Array.isArray(tplExam.tasks)) {
+      const res = validateTasksAndEpochs(tplExam.tasks, tplExam.epochs, {
+        prefix: 'assets/templates/exam.json ',
+      });
+      knownTaskIds = res.knownTaskIds;
+      errors.push(...res.errors);
+    }
+  }
+
+  if (tplQa !== null) {
+    errors.push(...validateJsonSchema(schemas.handoffQaSchema, tplQa, 'assets/templates/handoff-qa.json'));
+    if (tplExam !== null && Array.isArray(tplExam.tasks) && Array.isArray(tplQa)) {
+      errors.push(
+        ...validateTaskIdCoverage(tplExam.tasks, knownTaskIds, tplQa, {
+          qaLabel: 'assets/templates/handoff-qa.json',
+          missingCoverageMessage: (task, mode) =>
+            `assets/templates/exam.json task ${task.id} (${mode}) must be covered by handoff-qa.json taskIds`,
+        }),
+      );
+    }
+  }
+
+  return errors;
 }
 
 function validateManifest(trackDir, dirName, schemas) {
@@ -437,42 +562,25 @@ function validateManifest(trackDir, dirName, schemas) {
   if (!Array.isArray(manifest.tasks) || manifest.tasks.length === 0) {
     errors.push('tasks must be a non-empty array');
   } else {
-    const taskIds = [];
-    const seen = new Set();
-    for (let i = 0; i < manifest.tasks.length; i++) {
-      const t = manifest.tasks[i];
-      if (!t || typeof t !== 'object') {
-        errors.push(`tasks[${i}] must be an object`);
-        continue;
-      }
-      if (typeof t.id !== 'string' || !TASK_ID_RE.test(t.id)) {
-        errors.push(`tasks[${i}].id invalid: ${JSON.stringify(t.id)}`);
-      } else if (seen.has(t.id)) {
-        errors.push(`duplicate task id: ${t.id}`);
-      } else {
-        seen.add(t.id);
-        taskIds.push(t.id);
-      }
-      if (t.order !== i + 1) {
-        errors.push(`task ${t.id} order mismatch: expected ${i + 1}, got ${t.order}`);
-      }
-      if (!isNonEmptyString(t.title)) {
-        errors.push(`task ${t.id} missing title`);
-      }
-      if (!isNonEmptyString(t.file)) {
-        errors.push(`task ${t.id} missing file`);
-      } else {
-        try {
-          if (!checkTrackPath(trackDir, t.file, 'file')) errors.push(`missing task file: ${t.file}`);
-        } catch (err) {
-          errors.push(err.message);
+    const res = validateTasksAndEpochs(manifest.tasks, manifest.epochs, {
+      validateTaskFields: (t) => {
+        const taskErrors = [];
+        if (!isNonEmptyString(t.title)) {
+          taskErrors.push(`task ${t.id} missing title`);
         }
-      }
-    }
-    if (manifest.epochs !== undefined) {
-      const epochErr = validateEpochs(manifest.epochs, taskIds);
-      if (epochErr) errors.push(epochErr);
-    }
+        if (!isNonEmptyString(t.file)) {
+          taskErrors.push(`task ${t.id} missing file`);
+        } else {
+          try {
+            if (!checkTrackPath(trackDir, t.file, 'file')) taskErrors.push(`missing task file: ${t.file}`);
+          } catch (err) {
+            taskErrors.push(err.message);
+          }
+        }
+        return taskErrors;
+      },
+    });
+    errors.push(...res.errors);
   }
 
   if (!manifest.graders || typeof manifest.graders !== 'object') {
@@ -532,28 +640,13 @@ function validateHandoffQa(trackDir, manifest, schemas) {
   }
 
   const knownTaskIds = new Set(manifest.tasks.map((t) => t.id));
-  const coveredTaskIds = new Set();
-  if (Array.isArray(qa)) {
-    for (let i = 0; i < qa.length; i++) {
-      const item = qa[i];
-      if (!item || typeof item !== 'object' || !Array.isArray(item.taskIds)) continue;
-      for (const tid of item.taskIds) {
-        if (typeof tid !== 'string') continue;
-        if (!knownTaskIds.has(tid)) {
-          errors.push(`handoff-qa.json[${i}].taskIds references unknown taskId "${tid}"`);
-        } else {
-          coveredTaskIds.add(tid);
-        }
-      }
-    }
-  }
-
-  for (const task of manifest.tasks) {
-    const mode = task.verificationMode ?? 'black_box';
-    if ((mode === 'open_rubric' || mode === 'hybrid') && !coveredTaskIds.has(task.id)) {
-      errors.push(`task ${task.id} (${mode}) must be covered by at least one handoff-qa.json item via taskIds`);
-    }
-  }
+  errors.push(
+    ...validateTaskIdCoverage(manifest.tasks, knownTaskIds, qa, {
+      qaLabel: 'handoff-qa.json',
+      missingCoverageMessage: (task, mode) =>
+        `task ${task.id} (${mode}) must be covered by at least one handoff-qa.json item via taskIds`,
+    }),
+  );
 
   return errors;
 }
@@ -984,10 +1077,13 @@ function main() {
   );
   console.log('PASS grader-results.schema.json');
   console.log('PASS graders.d.ts');
+  if (schemas.hasSkillTemplates) {
+    console.log('PASS skill templates (exam.json, handoff-qa.json)');
+  }
 
   if (!fs.existsSync(tracksDir) || !fs.statSync(tracksDir).isDirectory()) {
     if (!tracksDirExplicit && !onlyTrack) {
-      console.log(`\nNo tracks directory at ${tracksDir} (schemas verified).`);
+      console.log(`\nNo tracks directory at ${tracksDir} (schemas and templates verified).`);
       process.exit(0);
     }
     console.error(`Tracks directory not found: ${tracksDir}`);
@@ -1002,7 +1098,7 @@ function main() {
 
   if (trackDirs.length === 0) {
     if (!onlyTrack) {
-      console.log(`\n0 tracks found under ${tracksDir} (schemas verified).`);
+      console.log(`\n0 tracks found under ${tracksDir} (schemas and templates verified).`);
       process.exit(0);
     }
     console.error(`Track not found: ${onlyTrack}`);

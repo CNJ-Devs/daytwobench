@@ -17,6 +17,7 @@ node scripts/verify-tracks.mjs --track <track-id>   # Single track
 - [`scripts/`](scripts/) — Repository maintenance and verification scripts.
 - `tracks/` — Self-contained, workflow-agnostic benchmark track packages.
 - [`docs/`](docs/) — Benchmark methodology and track contract documentation.
+- [`skills/`](skills/) — Public Agent Skills for DayTwoBench workflows.
 
 ## Boundaries
 
