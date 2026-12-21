@@ -26,7 +26,7 @@
 
 ## 评测维度
 
-四大核心评测维度由 [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json) 中定义的 53 项自描述指标（另含不参与排名的诊断项）支撑：
+四大核心评测维度由 [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json) 中定义的 53 项自描述指标（含不参与排名的诊断项）支撑：
 
 | 维度 | 衡量重点 |
 | :--- | :--- |

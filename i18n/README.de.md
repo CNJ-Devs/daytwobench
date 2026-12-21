@@ -26,7 +26,7 @@
 
 ## Was gemessen wird
 
-Vier Kerndimensionen, gestützt auf 53 selbstbeschreibende Metriken (sowie nicht gerankte Diagnostik) in [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json):
+Vier Kerndimensionen, gestützt auf 53 selbstbeschreibende Metriken (einschließlich nicht gerankter Diagnostik) in [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json):
 
 | Dimension | Fokus |
 | :--- | :--- |

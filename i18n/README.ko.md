@@ -26,7 +26,7 @@
 
 ## 측정 항목
 
-4개 핵심 평가 차원은 [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json)에 정의된 53개 자기 서술형 지표(및 순위 외 진단 항목)로 뒷받침됩니다:
+4개 핵심 평가 차원은 [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json)에 정의된 53개 자기 서술형 지표(순위 외 진단 항목 포함)로 뒷받침됩니다:
 
 | 평가 차원 | 초점 |
 | :--- | :--- |
