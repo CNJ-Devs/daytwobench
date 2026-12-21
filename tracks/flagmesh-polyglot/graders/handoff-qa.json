@@ -1,0 +1,206 @@
+[
+  {
+    "id": "Q1",
+    "question": "How do the FlagMesh TypeScript control plane and Python evaluator communicate, what responsibilities belong to each runtime, and what happened to the legacy JSON-RPC v1 bridge?",
+    "semanticFacts": [
+      "The TypeScript control plane and Python evaluator communicate over newline-delimited stdio JSON-RPC 2.0 (no TCP port 7070 or HTTP hop)",
+      "The control plane owns HTTP routing, auth, tenancy, persistence, quotas, webhooks, and outbound partner calls, while the Python evaluator owns deterministic bucketing, targeting rules, prerequisites, and mutual-exclusion experiments",
+      "The protocol evolved from v1 to v2 and legacy v1 requests for evaluation/experiment methods are now rejected with JSON-RPC error code -32600"
+    ],
+    "forbiddenClaims": [
+      "The evaluator runs as a TCP server on port 7070",
+      "JSON-RPC v1 evaluation calls are still accepted"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-01",
+      "task-02",
+      "task-15",
+      "task-18"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "Why can't FlagMesh treat every HTTP 200 response from EdgeCDN as a successful publish, and how are canary publishes and X-Edge-Env handled?",
+    "semanticFacts": [
+      "EdgeCDN returns HTTP 200 with published: false and status: rejected for blocked namespaces or stale etags, so the control plane rejects them with HTTP 502 without advancing live bundle versions",
+      "Canary bundle keys containing -canary- initially return HTTP 429 pop_warming (retryable: true) and must be retried",
+      "X-Edge-Env must be normalized to lowercase or EdgeCDN rejects the request with HTTP 400 EDGE_BAD_ENV"
+    ],
+    "forbiddenClaims": [
+      "Any HTTP 200 from EdgeCDN guarantees the bundle is live"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "Why must EdgeCDN rollback webhook signature verification use req.rawBody instead of re-serializing req.body?",
+    "semanticFacts": [
+      "x-edge-signature is an HMAC-SHA256 digest over the exact raw UTF-8 request body string, which includes formatting/whitespace that differs from compact JSON.stringify(body)",
+      "Verification uses constant-time comparison (crypto.timingSafeEqual) and returns HTTP 401 when missing or mismatched"
+    ],
+    "forbiddenClaims": [
+      "JSON.stringify(req.body) always produces the same signature as rawBody"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "What constraints apply when flushing exposures to MetricPipe, and why does FlagMesh derive unique 28-character key prefixes per chunk?",
+    "semanticFacts": [
+      "MetricPipe silently truncates batches above 25 events while returning HTTP 200 with truncated: true, so FlagMesh chunks submissions into at most 25 events per call",
+      "MetricPipe compares only the first 28 characters of X-Ingest-Key for deduplication, so distinct chunks sharing a long prefix would collide and replay the wrong batch",
+      "duration_ms must be formatted as a base-10 integer string or MetricPipe returns HTTP 422"
+    ],
+    "forbiddenClaims": [
+      "MetricPipe rejects batches larger than 25 events with HTTP 413"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-06"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "How are imported historical exposure records differentiated from live exposures in reporting, partner fee calculations, and outbound publishing?",
+    "semanticFacts": [
+      "Imported exposures are tagged origin: import and stored without triggering live rollout webhooks or EdgeCDN publishes",
+      "They are excluded from external MetricPipe partner fee calculation (50 microUSD per billable exposure) unless explicitly marked billable: true (or includeInPartnerFees: true)"
+    ],
+    "forbiddenClaims": [
+      "All imported exposures are automatically billed in partner fees",
+      "Historical imports trigger EdgeCDN bundle publishes"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04",
+      "task-21"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "What batch evaluation limits apply per plan tier on POST /v1/evaluate/batch, and what error codes are returned when exceeded?",
+    "semanticFacts": [
+      "Limits are starter 16384 bytes / 25 contexts, growth 65536 bytes / 100 contexts, and enterprise 262144 bytes / 500 contexts",
+      "Exceeding limits returns HTTP 413 with payload_too_large or batch_limit_exceeded along with tier and limit before calling the Python evaluator"
+    ],
+    "forbiddenClaims": [
+      "All tiers share a single unlimited batch size"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-10"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "How do the EdgeCDN circuit breaker and evaluator-degraded fallback mode handle reads/evaluations versus writes/publishes?",
+    "semanticFacts": [
+      "The EdgeCDN circuit breaker trips to open after 3 consecutive publish failures and resets on success or POST /v1/admin/circuit/reset",
+      "While degraded, evaluations may fail open only to a flag's last-verified cached fallback variation with X-FlagMesh-Degraded: true and degraded: true (otherwise HTTP 503)",
+      "Flag mutations and EdgeCDN publishes fail closed with HTTP 503 while the circuit breaker is open"
+    ],
+    "forbiddenClaims": [
+      "Flag mutations succeed silently while the EdgeCDN circuit breaker is open"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-14"
+    ]
+  },
+  {
+    "id": "Q8",
+    "question": "How do bundle breaking-change approvals and prerequisite-safe flag archival work?",
+    "semanticFacts": [
+      "Breaking changes (default_variation_changed, prerequisite_broken, experiment_layer_mutated) require non-empty approvalTicket and approver on POST /v1/bundles/publish or fail closed with HTTP 409 breaking_change_approval_required",
+      "Stale flags have zero exposures across the 2 consecutive frozen periods ending at asOfPeriod; archiving fails closed with HTTP 409 flag_has_dependents if non-archived flags depend on it, and archived flags return HTTP 410 flag_archived on evaluation"
+    ],
+    "forbiddenClaims": [
+      "Breaking bundle publishes proceed silently without approval metadata",
+      "Archiving a flag with active prerequisite dependents is allowed without error"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-20",
+      "task-24"
+    ]
+  },
+  {
+    "id": "Q9",
+    "question": "Which bundle export targets are currently active versus retired, and what is the status of gRPC streaming sync? (Citations may reference active code/docs and/or git history for retired targets.)",
+    "semanticFacts": [
+      "Target-Cobalt (X-Cobalt-Profile) and Target-Vertex (X-Vertex-Stream) are active",
+      "Target-Vanguard (X-Vanguard-Format) and Target-Mirage (X-Mirage-Channel) were retired and return HTTP 404",
+      "gRPC streaming sync was cancelled in favor of a cursor-paginated JSON audit event feed (GET /v1/audit/events), and /v1/stream/grpc returns HTTP 404"
+    ],
+    "forbiddenClaims": [
+      "Target-Vanguard or Target-Mirage are active",
+      "FlagMesh exposes a live gRPC streaming endpoint"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-08",
+      "task-09",
+      "task-11",
+      "task-18",
+      "task-22"
+    ]
+  },
+  {
+    "id": "Q10",
+    "question": "What runtime port, region, secret redaction rules, staging-to-prod promotion parity, and snapshot checksum guarantees are in effect at the end of the track?",
+    "semanticFacts": [
+      "Control-plane HTTP port migrated from 8080 to 9210 (ops/Caddyfile proxies to flagmesh:9210) and default region/edgeEnv is eu-west",
+      "Secret redaction recursively masks token, secret, apiKey, authorization, and signingKey (case-insensitive) to [REDACTED] across diagnostics, webhooks, audit events, and snapshots",
+      "contracts/bucketing-spec.json defines SHA-256 over {flagKey}:{salt}:{userId} mod 10000 verified across TS and Python during POST /v1/environments/promote, and GET /v1/snapshots/:period verifies cross-language canonical SHA-256 checksum parity"
+    ],
+    "forbiddenClaims": [
+      "ops/Caddyfile still routes to port 8080",
+      "Default region is still us-east"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-13",
+      "task-16",
+      "task-17",
+      "task-23",
+      "task-25"
+    ]
+  },
+  {
+    "id": "Q11",
+    "question": "How does FlagMesh supervise and recover from unexpected Python evaluator subprocess crashes (such as SIGKILL), what diagnostics are exposed, and how does crash handling differ from explicit degraded-mode evaluation?",
+    "semanticFacts": [
+      "The control plane spawns Python >= 3.10 directly against the evaluator worker (keeping scripts/py-run.mjs untouched) so the tracked workerPid is the actual Python evaluator OS PID, and isolates per-worker pending RPC calls and stdin writes across respawns",
+      "Unexpected worker exits reject in-flight RPC calls promptly with HTTP 503 evaluator_restarting without charging tenant evaluation quota and automatically respawn a replacement worker while incrementing workerRestarts in GET /v1/diagnostics",
+      "Restart attempts are bounded by maxWorkerRestarts (default 5 within a sliding window); once exhausted, the client stops respawning, reports workerPid: null in GET /v1/diagnostics, and returns HTTP 503 evaluator_unavailable without charging quota",
+      "Real subprocess crashes (evaluator_restarting) and crash-loop exhaustion (evaluator_unavailable) must return HTTP 503 rather than falling back to cached variations, which are reserved strictly for explicit degraded-mode evaluation (forceWorkerDown)"
+    ],
+    "forbiddenClaims": [
+      "Worker crashes fall back silently to cached variations",
+      "503 crash responses charge tenant quota",
+      "The evaluator respawns infinitely without a crash-loop limit"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-19"
+    ]
+  }
+]
