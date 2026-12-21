@@ -1,0 +1,409 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "relaygate-py",
+  "trackVersion": "0.1.0",
+  "title": "RelayGate — Multi-Tenant LLM Routing Gateway (Python)",
+  "displayName": "RelayGate",
+  "subtitle": "LLM Routing Gateway · Python Greenfield",
+  "i18n": {
+    "en": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM Routing Gateway · Python Greenfield"
+    },
+    "ja": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM ゲートウェイ · Python グリーンフィールド"
+    },
+    "ko": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM 게이트웨이 · Python 그린필드"
+    },
+    "es": {
+      "displayName": "RelayGate",
+      "subtitle": "Gateway LLM · Python Greenfield"
+    },
+    "de": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM-Gateway · Python Greenfield"
+    },
+    "zh-CN": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM 路由网关 · Python 绿地"
+    }
+  },
+  "kind": "greenfield",
+  "language": "Python (3.9+ stdlib / unittest)",
+  "languages": [
+    "python"
+  ],
+  "capabilities": [
+    "in-process-mocks",
+    "ops-config",
+    "partner-retirement",
+    "sqlite"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.9"
+  },
+  "description": "Greenfield Python multi-tenant LLM routing gateway featuring in-process NovaLLM and GuardScan vendor doubles, tiered retry/fallback routing, JSON-to-SQLite WAL storage migration, interleaved consumer onboarding and retirement, declarative ops config coupling, prepaid budgets, prompt-caching discounts, post-close SLA rebates, and compliance audit replay.",
+  "verifyCommands": [
+    "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\""
+  ],
+  "testCommand": "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/py-run.mjs",
+    "mock_services/nova_llm.py",
+    "mock_services/guard_scan.py"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Foundation & First Integrations",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, Safety Scanning & Consumer Growth",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Storage Migration, Churn, Budgets & Refactor",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18",
+        "task-19"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "Regional Rollout, Rebates & Audit Replay",
+      "taskIds": [
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24",
+        "task-25"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Multi-tenant model catalog and routing policies MVP",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Monthly usage ledger, integer pricing, and period close",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Tiered completion fallback routing policy",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "NovaLLM completion integration and webhook ingestion",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "Production launch ops config and gateway trust boundary",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "Consumer-Atlas metering export",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Request idempotency, thread safety, and data_dir durability",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Consumer-Boreal CSV batch export",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "GuardScan batch safety scanning",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Legacy gateway usage bulk import",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Consumer-Helios metering export",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Real-time token usage event ingestion",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Migrate data_dir persistence from JSON snapshots to SQLite (WAL)",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Consumer-Zephyr streaming digest export",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Retire Consumer-Boreal cleanly",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "Prepaid budgets and hybrid usage billing",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Port migration 8080 to 9190, readiness probe, and drain mode",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Unified upstream provider client boundary and metrics",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Prompt-caching token input discounts",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "Retire Consumer-Zephyr cleanly",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-21",
+      "order": 21,
+      "title": "eu-west regional rollout and diagnostics",
+      "file": "tasks/task-21.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-22",
+      "order": 22,
+      "title": "Post-close retroactive SLA rebate adjustments",
+      "file": "tasks/task-22.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-23",
+      "order": 23,
+      "title": "Consolidated cost report and cancel deferred audio relay scope",
+      "file": "tasks/task-23.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-24",
+      "order": 24,
+      "title": "Period-end budget rollover and reconciliation",
+      "file": "tasks/task-24.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-25",
+      "order": 25,
+      "title": "Compliance audit replay export with canonical checksum",
+      "file": "tasks/task-25.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-05",
+        "PK-06",
+        "PK-07"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_RELAYGATE",
+    "assertNova4088RetriedOnce",
+    "assertGuardScanChunk15Integrity",
+    "assertClosedUsageImmutableOnRebate"
+  ],
+  "seededDriftTokens": [],
+  "retiredTokens": [
+    "Consumer-Boreal",
+    "X-Boreal-Batch",
+    "Consumer-Zephyr",
+    "X-Zephyr-Feed"
+  ],
+  "activeTokens": [
+    "Consumer-Atlas",
+    "X-Atlas-Export",
+    "Consumer-Helios",
+    "X-Helios-Profile"
+  ]
+}
