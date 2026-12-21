@@ -1,0 +1,195 @@
+[
+  {
+    "id": "Q1",
+    "question": "How do StepBridge's TypeScript engine and Python worker communicate, which upstream libraries do they wrap, what wrapper divergence had to be fixed for 24-case conformance parity, and how did JSON-RPC v1 evolve to v2?",
+    "semanticFacts": [
+      "The TypeScript engine wraps upstream cucumber-expressions@20.2.0 in javascript/src and drives the Python worker (python/src/cucumber_expressions) over a long-lived newline-delimited stdio JSON-RPC 2.0 connection with serialized concurrent calls and automatic worker respawn (not a per-step CLI subprocess)",
+      "The Python wrapper had to stop stripping trailing whitespace and converting empty captured strings to None so all 24 cases in contracts/upstream-conformance.json match identically across TS and Python",
+      "The IPC protocol upgraded from STEPBRIDGE_RPC_V1 (LegacyRpcV1Bridge) to STEPBRIDGE_RPC_V2 (rpcVersion: 2, supportedVersions: [2]), and evaluation RPCs lacking protocolVersion: 2 are rejected with JSON-RPC error code -32600"
+    ],
+    "forbiddenClaims": [
+      "StepBridge spawns a fresh Python CLI subprocess for every single step match",
+      "JSON-RPC v1 match requests omitting protocolVersion are still accepted",
+      "Empty double-quoted string captures normalize to null/None in the Python worker"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-01",
+      "task-08",
+      "task-11"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "How does StepBridge handle cross-language custom parameter-type coercion, coercion errors, and syntax/undefined-type diagnostics?",
+    "semanticFacts": [
+      "Custom parameter types support typeHint transformers string, integer, decimal, boolean, and money across both TS and Python, with money converting currency amounts into exact integer minor units ({ currency, amountMinor }) to avoid float precision drift",
+      "Transformer coercion failures return structured TRANSFORM_ERROR diagnostics without crashing or terminating the Python stdio worker",
+      "Compilation and matching errors normalize identically across TS and Python to SYNTAX_ERROR and UNDEFINED_PARAMETER_TYPE (with parameterType and errorParity)"
+    ],
+    "forbiddenClaims": [
+      "Custom parameter type coercion always returns raw unparsed strings in both TS and Python",
+      "Money parameter types store floating-point major units instead of integer minor units",
+      "A coercion error terminates the Python worker process and breaks subsequent requests"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-02",
+      "task-03",
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "What policy governs custom parameter types that shadow built-in Cucumber types or have overlapping regex patterns?",
+    "semanticFacts": [
+      "Registering a custom parameter type whose name matches a core built-in (int, float, word, string) is rejected with BUILTIN_SHADOW_FORBIDDEN unless allowShadow: true is explicitly supplied",
+      "Registering a second preferential (preferForRegexpMatch: true) custom type with an identical normalized regex fails closed with AMBIGUOUS_PREFERENTIAL_TYPE, while non-preferential overlaps succeed and appear as deterministic warnings in analyzeTypeConflicts()"
+    ],
+    "forbiddenClaims": [
+      "Shadowing built-in int or word silently overwrites built-in matching without allowShadow",
+      "Two custom parameter types with preferForRegexpMatch: true and identical regexes are silently allowed without error"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "How does the StepBridge catalog resolve multiple matching step definitions, and how does cross-language expression generation handle custom parameter types?",
+    "semanticFacts": [
+      "Catalog resolution ranks multiple matching steps first by highest priority and then by highest literal specificity (non-parameter text character count); if the top two candidates tie on both priority and specificity, resolution fails closed with status ambiguous and match: null",
+      "generateExpressions runs both TS and Python CucumberExpressionGenerator with registered custom parameter types (honoring useForSnippets) and reports tsSuggestions, pySuggestions, commonSuggestions, and parity"
+    ],
+    "forbiddenClaims": [
+      "When two steps tie on both priority and specificity, StepBridge picks the first registered step arbitrarily",
+      "Custom parameter types with useForSnippets: false are still included in generated expression snippets"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-06",
+      "task-07"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "What external quirks exist when syncing suites from SpecSource, and how does StepBridge guard the catalog against partial or unverified manifests?",
+    "semanticFacts": [
+      "SpecSource requires a lowercase x-spec-channel header (returning 400 INVALID_CHANNEL_CASE otherwise) and returns retryable HTTP 429 index_warming on first fetch for -draft- suites, requiring bounded retries",
+      "SpecSource caps pages at 15 steps (silently truncating requests above 15 with truncated: true and nextPageToken), so syncSpecSource paginates with pageSize <= 15 until nextPageToken is null",
+      "SpecSource returns HTTP 200 with valid: false (checksum_mismatch) for corrupt suites and signs x-spec-signature over the exact rawManifest bytes (pretty-printed JSON + newline), so StepBridge verifies rawManifest with timingSafeEqual and rejects unverified manifests without mutating the catalog"
+    ],
+    "forbiddenClaims": [
+      "Every HTTP 200 response from SpecSource is guaranteed to contain a valid ingestible suite",
+      "Re-serializing response body JSON with JSON.stringify always produces a valid x-spec-signature",
+      "Fetching a 35-step suite in a single SpecSource call returns all 35 steps without pagination"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-09"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "What constraints apply when publishing conformance telemetry to PolicyFeed, and why can't chunks share a long X-Report-Key prefix?",
+    "semanticFacts": [
+      "PolicyFeed silently drops records beyond 12 per publish call (dropped: true, HTTP 200), so publishConformanceReport chunks into batches of at most 12 records",
+      "PolicyFeed deduplicates using only the first 20 characters of X-Report-Key, so distinct chunks must have unique first-20-character keys to avoid replay collisions",
+      "duration_us must be formatted as a non-negative base-10 integer string (otherwise HTTP 422 INVALID_DURATION_FORMAT), and already-published record IDs for a runId are skipped on repeat calls"
+    ],
+    "forbiddenClaims": [
+      "PolicyFeed rejects batches larger than 12 records with HTTP 413",
+      "PolicyFeed compares the entire X-Report-Key header string regardless of length",
+      "Numeric millisecond numbers are accepted for duration_us by PolicyFeed"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-10"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "How do StepBridge's cross-language AST expression linter and regex safety guardrails classify hazards across check and strict modes?",
+    "semanticFacts": [
+      "Both TS and Python AST parsers verify parameter extraction parity and report SYNTAX_ERROR and UNDEFINED_PARAMETER_TYPE as blocking errors in both check and strict modes",
+      "DUPLICATE_ALTERNATION, REDUNDANT_OPTIONAL, EXCESSIVE_PARAMETERS (>5 placeholders), and SHADOWED_BUILTIN are warnings in check mode and promoted to blocking errors in strict mode; step registration enforces check mode",
+      "auditRegexSafety and Python check_regex_safety detect NESTED_QUANTIFIER, OVERLAPPING_ALTERNATION_REPEAT, and PATTERN_TOO_LONG (>256 chars), and registerParameterType rejects unsafe regexes with UNSAFE_REGEX"
+    ],
+    "forbiddenClaims": [
+      "Expressions with 6 parameter placeholders pass strict-mode linting without error",
+      "Custom parameter types with nested quantifiers like (a+)+ are accepted by registerParameterType"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-12",
+      "task-13"
+    ]
+  },
+  {
+    "id": "Q8",
+    "question": "How does the legacy-regex to Cucumber Expression migration codemod verify equivalence, and what happened to LegacyRegexDialectV1? (Citations may reference active code/docs and/or git history.)",
+    "semanticFacts": [
+      "migrateLegacyPattern translates anchored regex capture groups and optional idioms into canonical Dialect-CucumberV20 expressions, fails closed on lookbehinds, backreferences, and unsafe regexes (UNMIGRATABLE_PATTERN), and verifies cross-language round-trip match and argument equivalence across provided sampleTexts",
+      "LegacyRegexDialectV1 and LEGACY_RX1_PREFIX were completely retired from active runtime code and docs/dialect-policy.md; Dialect-CucumberV20 is the sole active dialect and non-Dialect-CucumberV20 registrations fail closed with UNSUPPORTED_DIALECT"
+    ],
+    "forbiddenClaims": [
+      "LegacyRegexDialectV1 is permanently supported alongside Dialect-CucumberV20",
+      "The migration codemod silently converts lookbehinds and backreferences without failing"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-14",
+      "task-15"
+    ]
+  },
+  {
+    "id": "Q9",
+    "question": "How does persisted catalog schema v1-to-v2 migration under dataDir work across restarts, what atomic/idempotency trade-offs apply, and how does cross-language revision diffing detect breaking changes?",
+    "semanticFacts": [
+      "On startup with a legacy v1 dataDir/catalog.json, StepBridge losslessly migrates all existing custom parameter types and steps to schema version 2, seeds revision 1 for each existing step, and persists atomically via temp file plus rename",
+      "Subsequent restarts against an already-migrated v2 directory are idempotent—preserving all step revisions without duplicating v1_to_v2 in getDiagnostics().migrationsApplied—and updateStep increments version while appending revision history",
+      "Python diff_revisions compares ordered AST parameter-type lists between fromExpression and toExpression and marks any parameter-signature change as breaking: true (while literal-only wording changes with identical parameter signatures are non-breaking)"
+    ],
+    "forbiddenClaims": [
+      "Restarting against a migrated dataDir duplicates v1_to_v2 migration records or drops pre-existing v1 steps",
+      "Adding or removing a parameter placeholder between step revisions is classified as non-breaking by diff_revisions",
+      "Catalog updates overwrite catalog.json in place without atomic temp-file replacement"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-16"
+    ]
+  },
+  {
+    "id": "Q10",
+    "question": "How do parameter-type dependency-graph deprecation/deletion guards, feature-step coverage strict gates, and reproducible conformance bundles work together?",
+    "semanticFacts": [
+      "deleteParameterType fails closed with PARAMETER_TYPE_IN_USE whenever any catalog step references the type; deprecating a custom type blocks new or updated step registrations with PARAMETER_TYPE_DEPRECATED while existing steps keep matching with sorted deprecatedTypes metadata",
+      "auditCoverage evaluates feature steps across both TS and Python, flagging orphanedSteps and deprecatedUsages; strictGate requires zero unmatched, zero ambiguous, and zero deprecatedUsages, while orphanedSteps fail the gate only when failOnOrphans: true",
+      "exportConformanceBundle produces deterministically sorted catalog, dependency-graph, and 24-case conformance metadata verified by byte-identical canonical JSON SHA-256 checksums across TS and Python bundle_checksum"
+    ],
+    "forbiddenClaims": [
+      "Deleting a custom parameter type referenced by existing catalog steps succeeds",
+      "Orphaned catalog steps automatically fail strictGate even when failOnOrphans is false",
+      "Conformance bundle checksums depend on JSON object property insertion order"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-17",
+      "task-18",
+      "task-19",
+      "task-20"
+    ]
+  }
+]
