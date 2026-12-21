@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "flag": {
+    "required": ["key", "tenantId", "enabled", "variations", "defaultVariation"],
+    "optional": ["rules", "prerequisites", "salt", "fallbackVariation", "version"]
+  },
+  "ruleOperators": ["eq"]
+}
