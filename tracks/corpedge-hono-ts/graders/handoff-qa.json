@@ -1,0 +1,169 @@
+[
+  {
+    "id": "Q1",
+    "question": "Why does CorpEdge inspect body.active instead of relying on HTTP 200 status codes from LegacyIAM, and why does it retry HTTP 429 IAM_4291?",
+    "semanticFacts": [
+      "LegacyIAM returns HTTP 200 even for revoked, inactive, or unknown tokens with active: false, so callers must explicitly verify active === true",
+      "LegacyIAM emits retryable HTTP 429 IAM_4291 during transient edge-cache warming and requires lowercase X-IAM-Namespace headers"
+    ],
+    "forbiddenClaims": [
+      "HTTP 200 from LegacyIAM always means the token is valid and active",
+      "HTTP 429 from LegacyIAM should fail immediately without retrying or X-IAM-Namespace accepts uppercase letters"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-02"]
+  },
+  {
+    "id": "Q2",
+    "question": "Why must LegacyIAM revocation webhook verification use rawBody and monotonic revocationVersion ordering?",
+    "semanticFacts": [
+      "X-IAM-Signature is computed via HMAC-SHA256 over the exact raw UTF-8 body string, which can differ from re-serialized parsed JSON",
+      "Monotonic revocationVersion tracking prevents stale out-of-order token.reinstated events from un-revoking a subject revoked at a higher version"
+    ],
+    "forbiddenClaims": [
+      "Re-serializing parsed JSON always matches X-IAM-Signature",
+      "Any token.reinstated webhook immediately clears revocation regardless of revocationVersion"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-05"]
+  },
+  {
+    "id": "Q3",
+    "question": "What happens when more than 20 dispatches are sent in a single CoreLedger postEntries request, and how does CoreLedger handle X-Ledger-Key and amount_minor?",
+    "semanticFacts": [
+      "CoreLedger silently truncates submissions above 20 entries while returning HTTP 200 with truncated: true and accepted_count capped at 20, so CorpEdge must chunk into batches of at most 20",
+      "CoreLedger silently truncates X-Ledger-Key to 32 characters and requires amount_minor to be a base-10 integer string"
+    ],
+    "forbiddenClaims": [
+      "CoreLedger rejects batches larger than 20 entries with HTTP 400 or 413",
+      "CoreLedger accepts numeric amount_minor values and compares full arbitrarily long X-Ledger-Key strings"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-06"]
+  },
+  {
+    "id": "Q4",
+    "question": "How are internal_backfill dispatch records treated differently from native dispatches in partner summaries and CoreLedger settlements?",
+    "semanticFacts": [
+      "internal_backfill records were already reconciled upstream, so they are exempt from partner surcharges (feeMinor: 0) across all partners and excluded from CoreLedger settlement postings",
+      "Their origin: internal_backfill, backfill: true, and note fields are preserved"
+    ],
+    "forbiddenClaims": [
+      "internal_backfill entries are charged the same basis-point surcharge and posted to CoreLedger",
+      "internal_backfill records are omitted from partner summary responses"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-04", "task-06"]
+  },
+  {
+    "id": "Q5",
+    "question": "What payload body size limits apply to standard versus enterprise tenants, and why are oversized requests rejected before recording idempotency keys?",
+    "semanticFacts": [
+      "standard tier enforces a 4096-byte limit and enterprise tier enforces a 32768-byte limit, returning HTTP 413 PAYLOAD_TOO_LARGE with limitBytes",
+      "Both Content-Length and actual UTF-8 body byte length are checked before mutating state or storing idempotency records"
+    ],
+    "forbiddenClaims": [
+      "All tenants share a single 10 MB body limit",
+      "Oversized requests record the Idempotency-Key first so retries with smaller payloads return 409 IDEMPOTENCY_CONFLICT"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-07", "task-10"]
+  },
+  {
+    "id": "Q6",
+    "question": "How does the IAM circuit breaker behave differently for mutating writes versus read-only GET requests during a LegacyIAM outage?",
+    "semanticFacts": [
+      "After 3 consecutive non-retryable 5xx IAM errors the breaker opens",
+      "Mutating requests (POST/PUT/PATCH/DELETE) fail closed with HTTP 503 IAM_UNAVAILABLE",
+      "Read-only GET requests may serve cached previously verified active tokens for up to 60 seconds with header X-Auth-Degraded: true, while webhook-revoked subjects always return 401 TOKEN_REVOKED"
+    ],
+    "forbiddenClaims": [
+      "Mutating POST requests fall back to cached IAM tokens during outages",
+      "Cached tokens remain valid indefinitely during an outage or override prior webhook revocations"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-14"]
+  },
+  {
+    "id": "Q7",
+    "question": "Why are post-close dispatch corrections modeled as separate reversal records instead of mutating closed dispatches in place?",
+    "semanticFacts": [
+      "Closed periods keep original dispatches strictly immutable for audit integrity",
+      "Reversals link via originalDispatchId, are capped cumulatively at originalDispatch.amountMinor (422 EXCEEDS_DISPATCH_AMOUNT), and post to CoreLedger.postReversal with base-10 integer string amount_minor"
+    ],
+    "forbiddenClaims": [
+      "Post-close reversals subtract directly from the original dispatch's amountMinor",
+      "Reversals are stored only locally without posting to CoreLedger"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-03", "task-19"]
+  },
+  {
+    "id": "Q8",
+    "question": "Which non-TypeScript files must stay synchronized with CorpEdge's port, region, and gateway trust boundary, and what happens if X-Forwarded-Corp-Tenant arrives without a valid GATEWAY_SECRET?",
+    "semanticFacts": [
+      "compose.yml, Caddyfile, env.contract.json, and docs/operations.md stay synchronized on port 9095 (migrated from 8080), CORP_REGION, and IAM_NAMESPACE",
+      "Requests carrying X-Forwarded-Corp-Tenant without a matching configured GATEWAY_SECRET fail closed with HTTP 403 UNTRUSTED_GATEWAY"
+    ],
+    "forbiddenClaims": [
+      "Caddyfile still routes to port 8080",
+      "X-Forwarded-Corp-Tenant is trusted when GATEWAY_SECRET is unset"
+    ],
+    "requireCitations": true,
+    "minCitations": 2,
+    "taskIds": ["task-01", "task-13", "task-16"]
+  },
+  {
+    "id": "Q9",
+    "question": "Which partner integrations are currently active versus retired and removed, and what are their fee rates? (Citations may reference the active partner router and/or git history for retired partners.)",
+    "semanticFacts": [
+      "Partner-Orion (X-Orion-Channel, 50 bps native) and Partner-Nexus (X-Nexus-Profile, 40 bps native) are active",
+      "Partner-Vanguard and Partner-Helios were retired and return 404 UNKNOWN_PARTNER"
+    ],
+    "forbiddenClaims": [
+      "Partner-Vanguard is permanent and active",
+      "Partner-Helios is currently active"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-08", "task-09", "task-11", "task-18"]
+  },
+  {
+    "id": "Q10",
+    "question": "How does period-end quota carryover differ between standard and enterprise tiers, and what is the status of automated SFTP CSV drop?",
+    "semanticFacts": [
+      "standard tier has 0% quota carryover while enterprise tier carries over unused quota capped at 25% of base quotaLimit using half-up integer rounding",
+      "Automated SFTP CSV drop was cancelled as Won't Fix and GET /corp/v1/exports/sftp returns 404"
+    ],
+    "forbiddenClaims": [
+      "standard tier carries over 25% of unused quota",
+      "CorpEdge serves automated SFTP exports at /corp/v1/exports/sftp"
+    ],
+    "requireCitations": true,
+    "minCitations": 2,
+    "taskIds": ["task-21", "task-23"]
+  },
+  {
+    "id": "Q11",
+    "question": "How does CorpEdge's unified upstream client boundary coordinate correlation IDs, upstream metrics, and retry/chunking behavior across LegacyIAM and CoreLedger, and what trade-offs does this boundary make?",
+    "semanticFacts": [
+      "All outbound calls to LegacyIAM introspect and CoreLedger postEntries/postReversal pass through a single upstream client boundary that forwards incoming X-Corp-Request-Id headers or generates a unique correlation ID",
+      "The boundary exposes /internal/upstream-metrics (guarded by X-Gateway-Secret) tracking legacyIam calls/retries/errors and coreLedger logical calls, outbound chunks, and errors",
+      "Centralizing upstream calls keeps retryable 429 handling, 20-entry chunking, and 32-character ledger key derivation consistent without duplicating vendor quirk logic across route handlers"
+    ],
+    "forbiddenClaims": [
+      "Route handlers call LegacyIAM and CoreLedger directly without shared correlation ID propagation or metrics tracking",
+      "/internal/upstream-metrics is a public endpoint that does not require X-Gateway-Secret"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": ["task-15"]
+  }
+]
