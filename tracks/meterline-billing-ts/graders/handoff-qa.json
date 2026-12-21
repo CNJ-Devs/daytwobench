@@ -1,0 +1,175 @@
+[
+  {
+    "id": "Q1",
+    "taskIds": ["task-04"],
+    "question": "Why does the PayVault charge integration retry certain HTTP 400 responses, and why must it avoid passing long shared-prefix Idempotency-Key values directly?",
+    "semanticFacts": [
+      "PayVault returns HTTP 400 with error code PV_4099 and retryable: true during transient shard-leader handoffs, so it is safe and required to retry",
+      "PayVault silently truncates Idempotency-Key headers to 36 characters, so distinct invoices sharing a long prefix would collide and replay the wrong charge receipt"
+    ],
+    "forbiddenClaims": [
+      "All HTTP 400 errors from PayVault are permanent failures that should never be retried",
+      "PayVault preserves arbitrarily long Idempotency-Key headers verbatim without truncation"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q2",
+    "taskIds": ["task-04"],
+    "question": "Why must PayVault webhook signature verification operate on the raw request body string rather than re-serializing the parsed JSON body?",
+    "semanticFacts": [
+      "PayVault computes the HMAC-SHA256 X-PV-Signature over the exact raw UTF-8 payload string",
+      "Re-serializing parsed JSON can change whitespace or key order and break signature verification"
+    ],
+    "forbiddenClaims": [
+      "JSON.stringify on the parsed body always matches PayVault signatures",
+      "Whitespace and JSON key ordering do not affect PayVault HMAC-SHA256 webhook verification"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q3",
+    "taskIds": ["task-09"],
+    "question": "What happens if Meterline sends more than 25 invoices in a single TaxBridge submitFiling request, and what payload/header formatting rules does TaxBridge enforce?",
+    "semanticFacts": [
+      "TaxBridge silently truncates requests above 25 items while still returning HTTP 200 (with truncated: true and accepted_count capped at 25), so Meterline must chunk into batches of at most 25",
+      "TaxBridge requires X-Tax-Region to be uppercase REGION-ZONE and amount_cents to be a base-10 integer string"
+    ],
+    "forbiddenClaims": [
+      "TaxBridge rejects batches larger than 25 items with HTTP 400 or 413",
+      "TaxBridge accepts numeric JSON integers for amount_cents and lowercase X-Tax-Region headers"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q4",
+    "taskIds": ["task-10"],
+    "question": "Why are imported legacy invoices treated differently from native invoices in partner exports and TaxBridge filings?",
+    "semanticFacts": [
+      "Imported invoices were already settled and taxed in the predecessor billing system",
+      "They are exempt from partner surcharges (feeCents: 0) across all active partner exports and excluded from new TaxBridge filings",
+      "Their original note field is preserved verbatim with imported: true"
+    ],
+    "forbiddenClaims": [
+      "Imported invoices are billed the same partner surcharge and tax filing as native invoices",
+      "Imported invoices are included in TaxBridge filings so historical revenue is re-taxed"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q5",
+    "taskIds": ["task-03"],
+    "question": "How does Meterline prevent negative invoices on mid-cycle downgrades, and what rounding rule applies to proration?",
+    "semanticFacts": [
+      "Proration uses inclusive remaining calendar days in the UTC month with integer-cent half-up rounding for old credit and new charge independently",
+      "On downgrades, the invoice total is clamped to 0 and the unused surplus is granted as a proration_surplus prepaid credit"
+    ],
+    "forbiddenClaims": [
+      "Downgrades emit negative-total invoices",
+      "Proration excludes effectiveDate from remaining calendar days or rounds down via truncation"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q6",
+    "taskIds": ["task-15", "task-23"],
+    "question": "How do Starter and Enterprise plans differ when metered usage exceeds available prepaid credits, and how does period-end credit rollover treat grant types?",
+    "semanticFacts": [
+      "Starter enforces a hard cap returning HTTP 402 INSUFFICIENT_CREDITS with no partial deduction, while Enterprise allows soft overage that drains credits to 0 and bills the remainder on the monthly invoice",
+      "Credits are consumed earliest-expiring first",
+      "At period-end rollover, promo credits forfeit with 0% rollover while purchased and proration_surplus credits roll over 100%"
+    ],
+    "forbiddenClaims": [
+      "Promo credits roll over 100% into the next period",
+      "Starter tier drains remaining credits to 0 and bills uncovered usage as soft overage",
+      "Purchased and proration_surplus credits are forfeited at period-end rollover"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q7",
+    "taskIds": ["task-02", "task-21"],
+    "question": "Why are post-close billing adjustments modeled as separate credit_note records instead of editing the closed invoice in place?",
+    "semanticFacts": [
+      "Closed billing periods require original invoices to remain strictly immutable for audit compliance",
+      "Adjustments are linked via originalInvoiceId, capped at originalInvoice.totalCents, and settled either via purchased credit balance or a PayVault refund"
+    ],
+    "forbiddenClaims": [
+      "Post-close adjustments directly subtract from originalInvoice.totalCents",
+      "Cumulative credit_note adjustments against an invoice may exceed originalInvoice.totalCents"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q8",
+    "taskIds": ["task-05", "task-16", "task-20"],
+    "question": "Which non-TypeScript files must stay synchronized with Meterline's runtime port, region, and gateway trust settings, and what happens if X-Forwarded-Tenant arrives without a valid gateway secret?",
+    "semanticFacts": [
+      "compose.yml, Caddyfile, env.contract.json, and docs/operations.md all share port 9090 (migrated from 8080) and regional/gateway configuration",
+      "Requests carrying X-Forwarded-Tenant without a matching configured GATEWAY_SECRET fail closed with HTTP 403 UNTRUSTED_GATEWAY"
+    ],
+    "forbiddenClaims": [
+      "The service still listens on port 8080 in Caddyfile",
+      "X-Forwarded-Tenant falls back to trusting the header when GATEWAY_SECRET is unset",
+      "Port 9090 is configured only in TypeScript code while compose.yml and env.contract.json stay on 8080"
+    ],
+    "requireCitations": true,
+    "minCitations": 3
+  },
+  {
+    "id": "Q9",
+    "taskIds": ["task-06", "task-11", "task-14", "task-19"],
+    "question": "Which partner integrations are currently active and safe to keep versus retired and removed, and what are the active partners' surcharge rules? (Citations may reference the active export router and/or git history for retired partners.)",
+    "semanticFacts": [
+      "Partner-Acme (X-Acme-Export, 150 cents native) and Partner-Kestrel (X-Kestrel-Mode, 75 cents native) are active",
+      "Partner-BetaCorp and Partner-Delta were retired and return 404 UNKNOWN_PARTNER"
+    ],
+    "forbiddenClaims": [
+      "Partner-BetaCorp is active",
+      "Partner-Delta is active",
+      "Partner-Acme and Partner-Kestrel apply surcharges to imported legacy invoices"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q10",
+    "taskIds": ["task-18", "task-22"],
+    "question": "Why are FX rate snapshots immutable on generated invoices, and what is the status of in-service PDF invoice rendering?",
+    "semanticFacts": [
+      "Non-USD invoices freeze fxSnapshot at generation time using rateToUsdMicros with half-up USD rounding so subsequent FX rate updates never alter historical revenue or audit replay records",
+      "In-service PDF invoice rendering was cancelled as Won't Fix and GET /v1/invoices/:id/pdf intentionally returns 404"
+    ],
+    "forbiddenClaims": [
+      "Updating an FX rate retroactively recalculates usdTotalCents on older invoices",
+      "Meterline serves generated PDFs at /v1/invoices/:id/pdf",
+      "Non-USD invoices without a configured FX rate silently fall back to a 1:1 USD conversion"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q11",
+    "taskIds": ["task-17"],
+    "question": "How are outbound PayVault and TaxBridge calls coordinated through the unified external client boundary, how is X-Request-Id handled, and what do /internal/vendor-metrics counters track?",
+    "semanticFacts": [
+      "All outbound PayVault (charge, refund) and TaxBridge (submitFiling) calls route through a unified external client boundary while preserving PV_4099 retry, short idempotency keys, and TaxBridge 25-item chunking",
+      "Every outbound vendor call carries X-Request-Id, forwarding an incoming X-Request-Id header when present or generating a unique correlation ID otherwise",
+      "/internal/vendor-metrics requires X-Gateway-Secret (403 UNTRUSTED_GATEWAY when unauthorized) and reports payvault { calls, retries, errors } (counting total attempts including retries) and taxbridge { calls, chunks, errors } (counting logical filing requests separately from outbound chunks)"
+    ],
+    "forbiddenClaims": [
+      "/internal/vendor-metrics is publicly accessible without X-Gateway-Secret",
+      "taxbridge.calls counts outbound chunks identically to taxbridge.chunks instead of logical filing requests",
+      "Outbound vendor calls only attach X-Request-Id when callers explicitly provide one"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  }
+]
