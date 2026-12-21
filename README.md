@@ -24,7 +24,7 @@
 
 ## What It Measures
 
-Four core evaluation dimensions are backed by 53 self-describing metrics (plus non-ranked diagnostics) defined in [`schemas/metrics.catalog.json`](schemas/metrics.catalog.json):
+Four core evaluation dimensions are backed by 53 self-describing metrics (including non-ranked diagnostics) defined in [`schemas/metrics.catalog.json`](schemas/metrics.catalog.json):
 
 | Dimension | Focus |
 | :--- | :--- |

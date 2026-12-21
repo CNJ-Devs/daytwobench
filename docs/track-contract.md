@@ -61,7 +61,7 @@ The host runner executes each grader module inside an isolated Node worker with 
 
 A track's canonical digest is a deterministic SHA-256 over every regular file under the track directory (ignoring `.git` and `node_modules`). Entries are sorted lexicographically by POSIX relative path and fed as `file:<rel>\0<raw-bytes>\0`.
 
-This unkeyed digest establishes **input identity**—proving across machines or platforms that the exact same unmodified track package was used. It is not a cryptographic score signature; **result credibility** comes from open reproducibility and independent sandbox re-verification (`verify-bundle --regrade`) against the published track.
+This unkeyed digest establishes **input identity**—proving across machines or platforms that the exact same unmodified track package was used. It is not a cryptographic score signature; **result credibility** comes from open reproducibility and independent offline sandbox re-grading against the published track.
 
 ## Offline verification
 

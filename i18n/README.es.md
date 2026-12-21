@@ -26,7 +26,7 @@
 
 ## Qué mide
 
-Cuatro dimensiones principales respaldadas por 53 métricas autodescriptivas (más diagnósticos no clasificatorios) definidas en [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json):
+Cuatro dimensiones principales respaldadas por 53 métricas autodescriptivas (incluidos diagnósticos no clasificatorios) definidas en [`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json):
 
 | Dimensión | Enfoque |
 | :--- | :--- |

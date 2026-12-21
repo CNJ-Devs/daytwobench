@@ -37,6 +37,10 @@ const SPOILER_PATTERNS = [
   { re: /\brubric\b/i, label: 'rubric' },
   { re: /\btask-\d{2}\b/i, label: 'task-ID cross-reference' },
 ];
+const GRADER_FILENAME_PATTERNS = [
+  { re: /\b(?:assertions|faults|cleanup(?:\.selftest)?)\.mjs\b/i, label: 'internal grader filename' },
+  { re: /\bhandoff-qa\.json\b/i, label: 'internal grader filename' },
+];
 const CLEAN_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'TERM', 'SYSTEMROOT', 'COMSPEC', 'DAYTWOBENCH_PYTHON'];
 
 function parseArgs(argv) {
@@ -707,22 +711,22 @@ function scanBlindLeakAndNeutrality(trackDir, manifest) {
     const buf = fs.readFileSync(file);
     if (!isProbablyText(buf)) continue;
     const text = buf.toString('utf8');
+    const lower = text.toLowerCase();
     const rel = path.relative(trackDir, file).replace(/\\/g, '/');
     for (const tok of leakTokens) {
       if (text.includes(tok)) {
         errors.push(`blind leak token "${tok}" in ${rel}`);
       }
     }
-  }
-
-  for (const file of [...seedFiles, ...taskFiles, knowledgePath]) {
-    const buf = fs.readFileSync(file);
-    if (!isProbablyText(buf)) continue;
-    const lower = buf.toString('utf8').toLowerCase();
-    const rel = path.relative(trackDir, file).replace(/\\/g, '/');
     for (const meth of METHODOLOGY_TOKENS) {
       if (lower.includes(meth)) {
         errors.push(`methodology name "${meth}" in ${rel}`);
+      }
+    }
+    for (const { re, label } of GRADER_FILENAME_PATTERNS) {
+      const m = re.exec(text);
+      if (m) {
+        errors.push(`${label} ("${m[0]}") in ${rel}`);
       }
     }
   }

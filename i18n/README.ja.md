@@ -26,7 +26,7 @@
 
 ## 評価軸
 
-4 つのコア評価軸は、[`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json) に定義された 53 個の自己記述型指標（および順位付け外の診断項目）で裏付けられています：
+4 つのコア評価軸は、[`schemas/metrics.catalog.json`](../schemas/metrics.catalog.json) に定義された 53 個の自己記述型指標（順位付け外の診断項目を含む）で裏付けられています：
 
 | 評価軸 | 焦点 |
 | :--- | :--- |
