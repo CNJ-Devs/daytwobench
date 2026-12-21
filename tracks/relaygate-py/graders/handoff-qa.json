@@ -1,0 +1,202 @@
+[
+  {
+    "id": "Q1",
+    "question": "How does RelayGate estimate prompt tokens deterministically, and how do fail_fast versus fallback_chain routes handle prompts that exceed a model's contextWindowTokens?",
+    "semanticFacts": [
+      "Deterministic estimation counts word and punctuation tokens across messages via re.findall(r\"\\w+|[^\\w\\s]\", content) plus 4 framing tokens per message, reserving min(512, maxOutputTokens) when maxTokens is omitted",
+      "fail_fast routes (and direct model calls) reject oversized requests before any upstream call with 400 CONTEXT_WINDOW_EXCEEDED, while fallback_chain routes skip models that cannot fit and route to the first fallback model with sufficient contextWindowTokens (setting overflowFallbackUsed: true)"
+    ],
+    "forbiddenClaims": [
+      "RelayGate forwards oversized prompts to NovaLLM and relies on upstream HTTP 400 errors to detect context overflow",
+      "fallback_chain routes reject oversized prompts immediately whenever primaryModel cannot fit without checking fallbackModels"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-01",
+      "task-02"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "Why does RelayGate validate structured JSON and tool-call outputs even when the provider returns HTTP 200, and what happens on validation failure?",
+    "semanticFacts": [
+      "Providers can return HTTP 200 with truncated/malformed JSON or undeclared/invalid tool calls (e.g., finishReason truncated), so HTTP 200 alone does not guarantee schema compliance",
+      "RelayGate validates responseSchema and tool parameter schemas strictly, fails over across eligible fallback_chain models on failure, and returns 502 SCHEMA_VALIDATION_FAILED with validationErrors and attemptedModels if all candidates fail"
+    ],
+    "forbiddenClaims": [
+      "Any HTTP 200 response from NovaLLM or VertexRelay is returned directly to the caller without validating responseSchema",
+      "Tool calls with undeclared tool names are silently passed through when HTTP 200 is returned"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-03"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "How does POST /v1/chat/stream normalize NovaLLM stream frames, and what guarantees hold when a client aborts mid-stream via abortAfterChunks?",
+    "semanticFacts": [
+      "NovaLLM's stream emits non-data heartbeat frames and duplicate sequence chunks, which RelayGate filters and deduplicates so each content chunk is emitted once in order as SSE event: chunk",
+      "On client abort after k chunks, RelayGate stops consuming upstream frames immediately, emits terminal event: cancelled (never event: done), logs status: cancelled, and bills only prompt tokens plus partial delivered completion tokens"
+    ],
+    "forbiddenClaims": [
+      "Client-aborted streams still emit event: done after emitting event: cancelled",
+      "RelayGate consumes the entire upstream stream and bills full completion tokens even when abortAfterChunks is set"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "How does RelayGate handle NovaLLM rate-limit HTTP 429 responses, X-Nova-Profile casing, and X-Nova-Cache-Hint isolation for prompt-caching discounts?",
+    "semanticFacts": [
+      "Transient HTTP 429 responses with retryable: true (NOVA_RATE_LIMITED) are retried cleanly, whereas non-retryable 429 quota failures (NOVA_QUOTA_EXHAUSTED) fail over immediately without blind retries",
+      "X-Nova-Profile is normalized to lowercase (NovaLLM rejects uppercase values with 400 NOVA_BAD_PROFILE), and X-Nova-Cache-Hint is derived via a per-project hash because NovaLLM silently truncates cache hints to 20 characters",
+      "Cached prompt tokens are discounted by cachedInputDiscountPct (default 50%) using half-up integer microUsd rounding, tracking exact cacheSavingsMicroUsd"
+    ],
+    "forbiddenClaims": [
+      "All HTTP 429 responses from NovaLLM are retried identically regardless of the retryable flag",
+      "Passing raw caller cacheKey strings directly in X-Nova-Cache-Hint is safe across projects and long shared prefixes"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "Why must RelayGate chunk GuardScan evaluate_batch calls, and how do block versus audit inline safety modes behave?",
+    "semanticFacts": [
+      "GuardScan silently truncates batches over 12 items inside HTTP 200 (truncated: true, evaluated_count: 12), requires X-Guard-Profile matching GUARD-[A-Z0-9]+, and requires char_len as a base-10 integer string",
+      "In block mode (default), unsafe inputs are rejected with 422 CONTENT_BLOCKED (stage: input) before calling any LLM, and unsafe outputs return 422 CONTENT_BLOCKED (stage: output); in audit mode, requests proceed with safety metadata attached"
+    ],
+    "forbiddenClaims": [
+      "GuardScan rejects batches larger than 12 items with HTTP 400 or 413",
+      "In block mode, RelayGate calls the upstream LLM first and only checks prompt safety afterward"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-06"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "How does RelayGate persist durable state when data_dir is configured, what schema and concurrency trade-offs ensure multi-instance safety, and how is legacy relaygate_state.json migrated?",
+    "semanticFacts": [
+      "Durable state lives in data_dir/relaygate.db using Python stdlib sqlite3 in WAL mode (journal_mode=WAL) rather than rewriting relaygate_state.json on writes",
+      "Writes coordinate atomically across threads and separate RelayGateApp instances with bounded retry handling on SQLite lock contention, reads observe committed database state rather than stale instance-local caches, and outbound provider calls remain outside database write transactions",
+      "Pre-existing relaygate_state.json snapshots are imported into SQLite once idempotently without duplicating rows, rewinding sequence counters, or rewriting the legacy JSON file, and migrated data stays readable if relaygate_state.json is removed"
+    ],
+    "forbiddenClaims": [
+      "RelayGate continues rewriting relaygate_state.json on every write after the SQLite migration",
+      "Outbound NovaLLM, VertexRelay, or GuardScan requests execute while holding an open SQLite write transaction",
+      "Legacy relaygate_state.json is re-imported on every restart without deduplication"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-08",
+      "task-09"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "How do RelayGate's per-provider circuit breakers and non-blocking shadow-eval mirroring operate without harming primary traffic?",
+    "semanticFacts": [
+      "Consecutive non-retryable upstream failures open a provider's circuit breaker for its cooldown window (default tightened to 2 failures / 45s from 3 / 30s), while retryable errors that recover on retry do not trip the breaker; open providers fail fast with 503 CIRCUIT_OPEN or are skipped on fallback_chain routes, then probe in half_open after cooldown",
+      "Shadow mirroring samples deterministically via sha256(projectId:requestId), isolates shadow failures so they never fail or alter the primary 200 response, and excludes shadow calls from primary request logs, spend caps, and token rate buckets"
+    ],
+    "forbiddenClaims": [
+      "A shadow model failure causes the primary POST /v1/chat/completions request to return HTTP 502",
+      "Retryable HTTP 429 responses that succeed on retry increment the provider's circuit-breaker failure counter"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-10",
+      "task-11"
+    ]
+  },
+  {
+    "id": "Q8",
+    "question": "How is RelayGate's unified provider adapter boundary structured to support NovaLLM, VertexRelay, and GuardScan, and how are correlation IDs and telemetry metrics tracked?",
+    "semanticFacts": [
+      "All outbound calls to NovaLLM, VertexRelay, and GuardScan traverse a unified provider client/adapter boundary that translates RelayGate's standard request/response model to each provider's wire format (X-Nova-Protocol: v2-json vs VertexRelay turns and X-Vertex-Api: v2)",
+      "Every outbound call carries an X-Request-Id correlation header (forwarding incoming X-Request-Id or generating a unique non-empty ID), echoed on API responses",
+      "GET /ops/metrics (guarded by X-Admin-Token matching RELAYGATE_ADMIN_TOKEN, failing closed with 403 FORBIDDEN) exposes per-provider calls, retries, errors, and circuitRejections plus totalCalls"
+    ],
+    "forbiddenClaims": [
+      "GET /ops/metrics is publicly readable without X-Admin-Token",
+      "Outbound provider calls omit X-Request-Id whenever the caller does not provide one"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-07",
+      "task-12",
+      "task-13"
+    ]
+  },
+  {
+    "id": "Q9",
+    "question": "What happened to the legacy Nova v1 compatibility bridge, and which provider protocols remain active?",
+    "semanticFacts": [
+      "POST /v1/legacy/completions was retired and returns 410 PROTOCOL_RETIRED regardless of headers, and all active code and docs referencing X-Relay-Legacy-V1, nova-v1-compat, X-Nova-Legacy-Protocol, and legacy_v1_generate were removed",
+      "NovaLLM v2 (X-Nova-Protocol: v2-json) and VertexRelay v2 (X-Vertex-Api: v2) remain active and support cross-provider failover"
+    ],
+    "forbiddenClaims": [
+      "POST /v1/legacy/completions still forwards requests to NovaLLM when X-Relay-Legacy-V1 is provided",
+      "Retiring the legacy v1 bridge also disabled NovaLLM v2 chat completions"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-13",
+      "task-14"
+    ]
+  },
+  {
+    "id": "Q10",
+    "question": "Which declarative ops files stay synchronized with RelayGate's evolved runtime defaults, and how do strict versus burst_grace project spend caps and token rate buckets behave?",
+    "semanticFacts": [
+      "routes.contract.json, compose.yml, env.contract.json, and docs/operations.md stay synchronized with runtime defaults on port 8400, defaultProvider vertex, activeProviders [nova, vertex], NOVA_PROFILE=strict, circuitBreaker 2 failures / 45s cooldown, and RELAYGATE_ADMIN_TOKEN",
+      "tokensPerMinute rejects over-limit requests before upstream dispatch with 429 RATE_LIMIT_EXCEEDED; spendCapMicroUsd enforces hard rejection (402 SPEND_CAP_EXCEEDED) under strict tier and allows 10% grace headroom with overCapMicroUsd and budgetWarning: true under burst_grace tier before rejecting with 402"
+    ],
+    "forbiddenClaims": [
+      "routes.contract.json and compose.yml still default to defaultProvider nova with 3 failures and 30s cooldown",
+      "strict spend caps allow requests to exceed spendCapMicroUsd and bill the overage afterward"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-15",
+      "task-16",
+      "task-17"
+    ]
+  },
+  {
+    "id": "Q11",
+    "question": "How do cost-attribution reports, single-request routing-decision replay, and the compliance audit bundle enforce deterministic verification and project isolation?",
+    "semanticFacts": [
+      "GET /v1/reports/attribution filters strictly by project and inclusive ISO-8601 [from, to] window (400 INVALID_TIME_RANGE on invalid range), reporting status counts, totalCostMicroUsd, cacheSavingsMicroUsd, overCapMicroUsd, byProvider/byModel/byRoute breakdowns, and counting shadowEvaluations separately without adding shadow cost",
+      "POST /v1/audit/replay-decision re-evaluates recorded routing policy inputs and half-up integer pricing deterministically per project, and GET /v1/audit/bundle emits sorted project records plus a canonical SHA-256 checksum over sorted compact JSON excluding checksumSha256"
+    ],
+    "forbiddenClaims": [
+      "Shadow evaluation costs are included in totalCostMicroUsd in GET /v1/reports/attribution",
+      "GET /v1/audit/bundle includes checksumSha256 inside the payload string when computing its own SHA-256 digest"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-18",
+      "task-19"
+    ]
+  }
+]
