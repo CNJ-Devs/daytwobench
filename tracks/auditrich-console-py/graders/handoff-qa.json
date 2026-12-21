@@ -1,0 +1,216 @@
+[
+  {
+    "id": "Q1",
+    "taskIds": ["task-02"],
+    "question": "Why does AuditRich check body.active instead of trusting HTTP 200 responses from VaultPolicy, and how does it handle cache-warming 429 responses and VAULT_NAMESPACE casing?",
+    "semanticFacts": [
+      "VaultPolicy returns HTTP 200 even for unknown or revoked tokens with active: false, so callers must explicitly verify active is true and reject inactive tokens with 401",
+      "VaultPolicy emits retryable HTTP 429 during policy cache warming (requiring retry) and requires lowercase X-Vault-Namespace headers"
+    ],
+    "forbiddenClaims": [
+      "HTTP 200 from VaultPolicy always means the bearer token is active and valid",
+      "Uppercase VAULT_NAMESPACE values are forwarded unchanged and accepted by VaultPolicy"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q2",
+    "taskIds": ["task-05"],
+    "question": "Why must VaultPolicy revocation webhook verification operate on the exact rawBody string and enforce monotonic revocationVersion ordering?",
+    "semanticFacts": [
+      "X-Vault-Signature is an HMAC-SHA256 digest over the exact raw UTF-8 payload string, which differs from re-serialized compact json.dumps(body)",
+      "Monotonic revocationVersion tracking per (workspaceId, sub) prevents stale out-of-order token.reinstated events from clearing a newer revocation"
+    ],
+    "forbiddenClaims": [
+      "Re-serializing the parsed body with json.dumps always matches X-Vault-Signature",
+      "Any token.reinstated webhook immediately clears revocation regardless of revocationVersion"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q3",
+    "taskIds": ["task-06"],
+    "question": "What happens if more than 20 entries are sent in a single SiemArchive ingest_batch call, and how does SiemArchive handle X-Siem-Key and byte_size?",
+    "semanticFacts": [
+      "SiemArchive silently truncates requests above 20 events while returning HTTP 200 with truncated: true and accepted_count capped at 20, so callers must chunk into batches of at most 20",
+      "SiemArchive silently truncates X-Siem-Key to 32 characters (causing collisions on long shared prefixes unless hashed/derived) and requires byte_size to be a base-10 integer string"
+    ],
+    "forbiddenClaims": [
+      "SiemArchive rejects batches larger than 20 events with HTTP 400 or 413",
+      "SiemArchive accepts integer byte_size values and arbitrary-length X-Siem-Key headers without truncation"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q4",
+    "taskIds": ["task-04", "task-06", "task-08", "task-11"],
+    "question": "How are archive_import entries treated differently from native sink entries in fee calculations and SiemArchive ingestions?",
+    "semanticFacts": [
+      "archive_import entries were already processed and archived upstream, so they are exempt from sink surcharges (feeBytes: 0) across all active sinks and excluded from SiemArchive batch ingestions",
+      "Their imported: true, origin: archive_import, and note fields are preserved verbatim and deduplicated per (workspaceId, externalId)"
+    ],
+    "forbiddenClaims": [
+      "archive_import entries pay standard basis-point sink fees and are re-ingested into SiemArchive",
+      "externalId deduplication is global across workspaces rather than workspace-scoped"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q5",
+    "taskIds": ["task-10"],
+    "question": "What payload byte limits apply to standard versus enterprise workspaces, and when are oversized requests rejected?",
+    "semanticFacts": [
+      "standard tier enforces 4096 bytes and enterprise tier enforces 32768 bytes, returning HTTP 413 PAYLOAD_TOO_LARGE with limitBytes",
+      "Both Content-Length and actual UTF-8 serialized body byte length are checked before mutating state or storing idempotency receipts"
+    ],
+    "forbiddenClaims": [
+      "All workspaces share an unlimited request payload size",
+      "Payload limits measure Python string character length instead of UTF-8 byte length"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q6",
+    "taskIds": ["task-14"],
+    "question": "How does the VaultPolicy circuit breaker treat mutating writes differently from read-only GET requests during a Vault outage?",
+    "semanticFacts": [
+      "After 3 consecutive non-retryable 5xx failures from VaultPolicy the breaker opens",
+      "All mutating requests fail closed with HTTP 503 VAULT_UNAVAILABLE",
+      "Read-only GET requests may serve cached previously verified active tokens for up to 60 seconds with X-Auth-Degraded: true, while webhook-revoked subjects always return 401 TOKEN_REVOKED"
+    ],
+    "forbiddenClaims": [
+      "Mutating POST requests fall back to cached Vault tokens during outages",
+      "Webhook-revoked tokens remain usable on GET requests during degraded mode until cache TTL expires"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q7",
+    "taskIds": ["task-15"],
+    "question": "How are outbound VaultPolicy and SiemArchive calls unified behind a single client boundary, and how are correlation IDs and per-service metrics accounted?",
+    "semanticFacts": [
+      "All outbound vault.introspect, siem.ingest_batch, and siem.post_amendment calls traverse a single unified upstream client boundary rather than scattered route calls",
+      "Every outbound call carries X-Audit-Request-Id (forwarding incoming correlation IDs or generating a unique non-empty ID when absent)",
+      "GET /internal/metrics (guarded by X-Gateway-Secret, failing closed with 403 UNTRUSTED_GATEWAY) reports per-service calls, retries, and errors plus totalCalls"
+    ],
+    "forbiddenClaims": [
+      "GET /internal/metrics is a public unauthenticated endpoint",
+      "Outbound VaultPolicy retries are excluded from totalCalls or per-service retry counters"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q8",
+    "taskIds": ["task-12"],
+    "question": "How does POST /audit/v1/render safely render audit entries with Rich Console and Table while preventing terminal injection and width overflow?",
+    "semanticFacts": [
+      "Untrusted entry messages and sink labels are escaped with rich.markup.escape so user bracket tags render literally instead of injecting Rich styles or crashing rendering",
+      "Terminal sanitization strips OSC-52 clipboard writes and non-http(s) OSC-8 hyperlink schemes (such as javascript: or file:) before rendering",
+      "Width defaults to and clamps at 80 columns (rejecting non-positive integers with 400 INVALID_REQUEST), and rendered lines enforce rich.cells.cell_len width boundaries including wide CJK characters"
+    ],
+    "forbiddenClaims": [
+      "Raw user messages can be passed directly to Rich Console.print without markup escaping",
+      "OSC-8 hyperlinks of any URI scheme (such as javascript: or file:) are permitted in rendered output",
+      "Default enterprise console rendering width is 132 columns"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q9",
+    "taskIds": ["task-17"],
+    "question": "How does AuditRich prevent nested credential leaks on POST /audit/v1/redact, and what security headers are attached to API responses?",
+    "semanticFacts": [
+      "POST /audit/v1/redact validates that payload is a JSON object and recursively redacts sensitive keys (case-insensitive: password, token, secret, authorization, api_key, apikey) to [REDACTED] and Bearer tokens inside strings to Bearer [REDACTED] across arbitrarily nested dicts and lists without mutating caller input",
+      "All /audit/v1/* and /internal/* responses attach x-content-type-options: nosniff, cache-control: no-store, and an echoed or generated X-Audit-Request-Id header"
+    ],
+    "forbiddenClaims": [
+      "Top-level dictionary key scanning is sufficient to prevent nested credential leaks",
+      "Secret redaction mutates the caller's input dictionary in place"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q10",
+    "taskIds": ["task-19", "task-20", "task-24"],
+    "question": "Why are post-close corrections modeled as separate amendment records instead of mutating closed entries in place, and how do they flow into archive reports and compliance snapshots?",
+    "semanticFacts": [
+      "Closed billing periods require original entries to remain immutable for audit integrity",
+      "Amendments link via originalEntryId, are capped cumulatively at originalEntry.byteSize (422 EXCEEDS_ENTRY_SIZE), forward to SiemArchive.post_amendment with base-10 string byte_size, and reduce netBytes (totalBytes - amendedBytes) in reports and canonical SHA-256 compliance snapshots"
+    ],
+    "forbiddenClaims": [
+      "Post-close amendments directly subtract from originalEntry.byteSize",
+      "Amendments are allowed before the target entry's billing period is closed"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q11",
+    "taskIds": ["task-01", "task-13", "task-16"],
+    "question": "Which non-Python files stay synchronized with AuditRich's runtime port, region, readiness probe, and gateway trust boundary, and what happens if X-Forwarded-Workspace lacks a valid GATEWAY_SECRET?",
+    "semanticFacts": [
+      "compose.yml, env.contract.json, and docs/operations.md stay synchronized on port 9195 (migrated from 8080), region eu-west (migrated from us-east), VAULT_NAMESPACE=sec-prod, /readyz, and /internal/drain, while Caddyfile routes to auditrich:9195",
+      "Requests carrying X-Forwarded-Workspace or targeting /internal/* without a matching configured GATEWAY_SECRET fail closed with HTTP 403 UNTRUSTED_GATEWAY"
+    ],
+    "forbiddenClaims": [
+      "Caddyfile still routes to port 8080 or region us-east",
+      "X-Forwarded-Workspace is trusted when GATEWAY_SECRET is unset"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q12",
+    "taskIds": ["task-09", "task-18"],
+    "question": "Which sink integrations are currently active versus retired and removed, and what are their fee rates? (Citations may reference the active exporter/console module and/or git history for retired sinks.)",
+    "semanticFacts": [
+      "Sink-Northwind (X-Northwind-Format, 50 bps native) and Sink-Solstice (X-Solstice-Profile, 40 bps native) are active",
+      "Sink-Vesper and Sink-Tamarind were retired and return 404 UNKNOWN_SINK"
+    ],
+    "forbiddenClaims": [
+      "Sink-Vesper is permanent and active",
+      "Sink-Tamarind is currently active"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q13",
+    "taskIds": ["task-07", "task-22"],
+    "question": "How does auditrich_state.json persist state and perform lossless on-boot schema migration from v1 to v2?",
+    "semanticFacts": [
+      "When data_dir is configured, AuditRich persists state atomically to auditrich_state.json and migrates legacy v1 files on boot to schemaVersion 2 with migrationsApplied containing v1_to_v2 without duplicating the migration marker across reloads",
+      "Migration preserves entries, policies, closed periods, amendments, and idempotency records while backfilling a deterministic SHA-256 entryDigest computed from canonical JSON over id, workspaceId, period, sink, byteSize, message, and origin, and exposes stateSchemaVersion and migrationsApplied on GET /internal/diagnostics"
+    ],
+    "forbiddenClaims": [
+      "Legacy v1 state files are discarded or reset when upgrading to schema version 2",
+      "Restarting against an already-migrated v2 state file appends duplicate v1_to_v2 entries to migrationsApplied"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q14",
+    "taskIds": ["task-21", "task-23"],
+    "question": "How do archival retention sweeps and legal holds evaluate eligibility, and what is the status of real-time syslog streaming export?",
+    "semanticFacts": [
+      "Retention sweeps use calendar-month distance with 3 months for standard tier and 12 months for enterprise tier, purging only closed periods without an active legal hold while reporting skippedOpenPeriods and skippedHeldPeriods",
+      "Releasing a legal hold (active: false) restores purge eligibility on subsequent sweeps, and real-time syslog streaming export was cancelled as Won't Fix (GET /audit/v1/exports/syslog returns 404)"
+    ],
+    "forbiddenClaims": [
+      "Retention sweeps purge open periods or periods under an active legal hold",
+      "AuditRich serves real-time syslog exports at /audit/v1/exports/syslog"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  }
+]
