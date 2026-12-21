@@ -43,6 +43,7 @@
 | [`docs/track-contract.md`](../docs/track-contract.md) | ワークフロー非依存のトラック構成、中立性ルール、`protectedPaths`、採点器コントラクト、正規ダイジェスト |
 | [`schemas/`](../schemas/) | 6 つの正本コントラクト：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | スキーマ、衛生性、中立性、採点器コントラクト、正規 SHA-256 ダイジェストを検証する依存ゼロのオフライン検証スクリプト |
+| [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | トラック作成・採点設計・ブラインド校正スキル（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
 
 ## オフライン検証
 

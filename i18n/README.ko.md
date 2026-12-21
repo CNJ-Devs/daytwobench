@@ -43,6 +43,7 @@
 | [`docs/track-contract.md`](../docs/track-contract.md) | 워크플로우 독립적 트랙 구조, 중립성 규칙, `protectedPaths`, 채점기 계약 및 정규 다이제스트 |
 | [`schemas/`](../schemas/) | 6개 표준 계약: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json), [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 스키마, 위생, 중립성, 채점기 계약 및 정규 SHA-256 다이제스트를 검사하는 무의존성 오프라인 검증기 |
+| [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 트랙 작성, 채점 설계 및 블라인드 보정 스킬(`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## 오프라인 검증
 
