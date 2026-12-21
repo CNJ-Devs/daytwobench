@@ -1,0 +1,404 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "stepbridge-cucumber-polyglot",
+  "trackVersion": "0.1.0",
+  "title": "StepBridge — Polyglot Cucumber Expressions Platform (TS + Python)",
+  "displayName": "StepBridge",
+  "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Brownfield",
+  "i18n": {
+    "en": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Brownfield"
+    },
+    "ja": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python ブラウンフィールド"
+    },
+    "ko": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python 브라운필드"
+    },
+    "es": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Brownfield"
+    },
+    "de": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Brownfield"
+    },
+    "zh-CN": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python 棕地"
+    }
+  },
+  "kind": "brownfield",
+  "language": "TypeScript + Python (Cucumber Expressions 20.2.0 / stdio JSON-RPC)",
+  "languages": [
+    "typescript",
+    "python"
+  ],
+  "capabilities": [
+    "polyglot",
+    "stdio-rpc",
+    "in-process-mocks",
+    "ops-config",
+    "partner-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.10"
+  },
+  "description": "Brownfield enterprise step-expression matching fork built on real cucumber/cucumber-expressions@v20.2.0 (21 TypeScript modules + 17 Python modules + 24 upstream conformance cases) with RegistryHub and TraceVault in-process doubles, connector onboarding and retirement, circuit breaker and local TS fallback, tiered batch limits, port 8080->9320 migration, RPC v1->v2 evolution, cross-language AST expression linting, persisted registry schema v1->v2 migration with revision diffing, custom parameter-type deprecation impact checks, and deterministic compliance snapshots.",
+  "verifyCommands": [
+    "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts",
+    "node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\""
+  ],
+  "testCommand": "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts && node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/ts-resolve.mjs",
+    "scripts/py-run.mjs",
+    "mock_services/registry-hub.ts",
+    "mock_services/trace-vault.ts"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Auth, Custom Types & Partner Foundations",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, Connectors & Batch Limits",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Ops Migration, Resilience & Protocol Evolution",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "AST Linting, Schema Migration & Type Deprecation",
+      "taskIds": [
+        "task-19",
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Tenant isolation, API key auth, and seed doc drift fixes",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Cross-language custom parameter types and upstream parity",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Tenant plans, monthly match quotas, and period close",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "Historical test run bulk import",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "RegistryHub pack sync and deprecation webhook ingestion",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "TraceVault batch trace ingestion integration",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Idempotency keys, concurrent RPC safety, and dataDir durability",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Onboard Connector-Zephyr exporter",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "Retire Connector-LegacyXml cleanly and fix connectors-policy drift",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Tiered batch match evaluation and payload limits",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Onboard Connector-Allure exporter",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Expression generator and regex compatibility endpoint",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Port migration 8080 to 9320, readiness probe, and drain mode",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "RegistryHub circuit breaker and local TS fallback mode",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "JSON-RPC v2 contract upgrade with v1 compatibility bridge",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "eu-west regional rollout, config, and diagnostics",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Nested secret redaction hardening and security headers",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Retire Connector-Zephyr and drop legacy JSON-RPC v1 bridge",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Cross-language AST expression linter and quality policy",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "Consolidated TraceVault and partner fee report",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-21",
+      "order": 21,
+      "title": "Cancel deferred Kafka streaming scope and expose audit event feed",
+      "file": "tasks/task-21.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-22",
+      "order": 22,
+      "title": "Persisted registry schema v1 to v2 migration and revision diffing",
+      "file": "tasks/task-22.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-23",
+      "order": 23,
+      "title": "Custom parameter-type deprecation and dependency impact policy",
+      "file": "tasks/task-23.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-24",
+      "order": 24,
+      "title": "Deterministic compliance snapshot export with canonical checksum",
+      "file": "tasks/task-24.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02",
+        "PK-05",
+        "PK-06",
+        "PK-07"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_STEPBRIDGE",
+    "assertRegistrySoftRejectBlocked",
+    "assertTraceChunk20Integrity",
+    "assertFallbackWriteFailClosed"
+  ],
+  "seededDriftTokens": [
+    "StepBridge evaluator runs as an HTTP daemon on port 7171",
+    "Liveness endpoint is /_ping and readiness endpoint is /_ready",
+    "Connector-LegacyXml is permanent and exempt from retirement"
+  ],
+  "retiredTokens": [
+    "Connector-LegacyXml",
+    "X-LegacyXml-Mode",
+    "Connector-Zephyr",
+    "X-Zephyr-Feed"
+  ],
+  "activeTokens": [
+    "Connector-Jira",
+    "X-Jira-Schema",
+    "Connector-Allure",
+    "X-Allure-Format"
+  ]
+}

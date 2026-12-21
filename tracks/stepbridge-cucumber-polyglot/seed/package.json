@@ -1,0 +1,15 @@
+{
+  "name": "stepbridge-cucumber-expressions",
+  "version": "20.2.0-sb.1",
+  "private": true,
+  "type": "module",
+  "description": "StepBridge — enterprise polyglot step-expression matching fork built on cucumber/cucumber-expressions@v20.2.0 (TypeScript + Python over stdio JSON-RPC).",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test:ts": "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts",
+    "test:py": "node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\"",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts && node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\""
+  }
+}
