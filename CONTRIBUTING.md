@@ -21,8 +21,8 @@ Beyond static checks, it really helps to test a new or updated track end-to-end 
 - How you kept the checks fair, neutral, and focused on observable outcomes rather than happy-path shortcuts.
 - Your self-test results (which model or agent you ran, per-task pass/fail notes, and any variance or adjustments you made).
 
-> **Tooling note:** **DayTwoBench Studio**, a local evaluation workbench to make running, calibrating, and comparing tracks much easier, is in active development (coming soon). Anytime you have an early draft and want help testing it, feel free to share it in [GitHub Discussions](https://github.com/CNJ-Devs/daytwobench/discussions).
+> **Tooling note:** You can use [**DayTwoBench Studio**](studio/README.md), the local evaluation workbench in [`studio/`](studio/), to run, calibrate, and compare tracks locally (see [`studio/docs/agent-cli.md`](studio/docs/agent-cli.md) for agent-driven CLI workflows). Anytime you have an early draft and want help testing it, feel free to share it in [GitHub Discussions](https://github.com/CNJ-Devs/daytwobench/discussions).
 
 ## Other Contributions
 
-For changes to docs, schemas, the verifier, or translations, make sure `pnpm run verify:tracks` passes locally before opening a PR (CI runs it on every pull request). See [`AGENTS.md`](AGENTS.md) for current repository conventions.
+For changes to docs, schemas, the verifier, or translations, make sure `pnpm run verify:tracks` passes locally before opening a PR (CI runs it on every pull request). For changes under [`studio/`](studio/), see [`studio/AGENTS.md`](studio/AGENTS.md) and [`studio/README.md`](studio/README.md). See [`AGENTS.md`](AGENTS.md) for current repository conventions.

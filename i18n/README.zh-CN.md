@@ -44,6 +44,7 @@
 | [`schemas/`](../schemas/) | 六份正本契约：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 离线校验器，检查 Schema、赛道卫生性、中立性、评分器契约、`trackVersion` 单调递增与规范 SHA-256 摘要 |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 赛道编写、评分器设计与盲测校准 Skill（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
+| [`studio/`](../studio/README.zh-CN.md) | DayTwoBench Studio — 本地评测工作台、CLI、沙箱运行器与可复现报告 |
 
 ## 离线校验
 
@@ -60,6 +61,10 @@ node scripts/verify-tracks.mjs
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 ```
+
+## 本地工作台（Studio）
+
+使用 DayTwoBench Studio 在本地运行评测、检查基于 Git 的 Forge，并发布可复现的对比结果。安装与界面使用见 [`studio/README.zh-CN.md`](../studio/README.zh-CN.md)；由 Agent 驱动的 CLI 流程见 [`studio/docs/agent-cli.md`](../studio/docs/agent-cli.md)。
 
 ## 诚信原则
 
