@@ -13,15 +13,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.0.0
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.20.0'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Verify track packages
-        run: node scripts/verify-tracks.mjs
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+            node scripts/verify-tracks.mjs --base "${{ github.event.pull_request.base.sha }}"
+          else
+            node scripts/verify-tracks.mjs
+          fi

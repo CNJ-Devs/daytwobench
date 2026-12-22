@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Public offline verifier for DayTwoBench tracks under tracks/.
- * Zero external dependencies; requires Node.js >= 22.18.0.
+ * Requires Node.js >= 22.18.0 and root devDependencies (`pnpm install --frozen-lockfile`).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import Ajv2020 from 'ajv/dist/2020.js';
+import semver from 'semver';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -47,6 +49,7 @@ function parseArgs(argv) {
   let tracksDir = path.join(REPO_ROOT, 'tracks');
   let tracksDirExplicit = false;
   let onlyTrack = null;
+  let baseRef = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--tracks-dir') {
@@ -56,14 +59,81 @@ function parseArgs(argv) {
     } else if (arg === '--track') {
       if (!argv[i + 1]) throw new Error('Missing value for --track');
       onlyTrack = argv[++i];
+    } else if (arg === '--base') {
+      if (!argv[i + 1]) throw new Error('Missing value for --base');
+      baseRef = argv[++i];
     } else if (arg === '--help' || arg === '-h') {
-      console.log('Usage: node scripts/verify-tracks.mjs [--tracks-dir <dir>] [--track <id>]');
+      console.log('Usage: node scripts/verify-tracks.mjs [--tracks-dir <dir>] [--track <id>] [--base <git-ref>]');
       process.exit(0);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return { tracksDir, tracksDirExplicit, onlyTrack };
+  return { tracksDir, tracksDirExplicit, onlyTrack, baseRef };
+}
+
+function resolveGitBaseRef(repoRoot, baseRef) {
+  const res = spawnSync('git', ['rev-parse', '--verify', `${baseRef}^{commit}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  if (res.error) throw new Error(`Failed to invoke git for --base ${baseRef}: ${res.error.message}`);
+  if (res.status !== 0) {
+    throw new Error(`Invalid --base git ref "${baseRef}": ${(res.stderr || res.stdout).trim()}`);
+  }
+  return res.stdout.trim();
+}
+
+function listChangedTrackFiles(repoRoot, baseCommit, gitTrackPrefix) {
+  const prefixSlash = `${gitTrackPrefix}/`;
+  const collect = (args) => {
+    const res = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (res.error) throw new Error(`git ${args[0]} failed: ${res.error.message}`);
+    if (res.status !== 0) throw new Error(`git ${args[0]} failed: ${(res.stderr || res.stdout).trim()}`);
+    return res.stdout
+      .split('\0')
+      .filter(Boolean)
+      .filter((p) => {
+        const rel = p.startsWith(prefixSlash) ? p.slice(prefixSlash.length) : p;
+        return !rel.split('/').some((seg) => IGNORED_HASH_DIRS.has(seg));
+      });
+  };
+  return [
+    ...collect(['diff', '--name-only', '-z', baseCommit, '--', gitTrackPrefix]),
+    ...collect(['ls-files', '--others', '--exclude-standard', '-z', '--', gitTrackPrefix]),
+  ];
+}
+
+function checkVersionBump(repoRoot, tracksDir, dirName, manifest, baseCommit, baseDisplayRef) {
+  const tracksRel = path.relative(repoRoot, tracksDir).replace(/\\/g, '/');
+  const gitTrackPrefix = tracksRel ? `${tracksRel}/${dirName}` : dirName;
+  const baseExamSpec = `${baseCommit}:${gitTrackPrefix}/exam.json`;
+  const existsRes = spawnSync('git', ['cat-file', '-e', baseExamSpec], { cwd: repoRoot, encoding: 'utf8' });
+  if (existsRes.status !== 0) return [];
+
+  let changed;
+  try {
+    changed = listChangedTrackFiles(repoRoot, baseCommit, gitTrackPrefix);
+  } catch (err) {
+    return [err.message];
+  }
+  if (changed.length === 0) return [];
+
+  const showRes = spawnSync('git', ['show', baseExamSpec], { cwd: repoRoot, encoding: 'utf8' });
+  if (showRes.status !== 0) return [];
+  let baseVersion = null;
+  try {
+    baseVersion = JSON.parse(showRes.stdout)?.trackVersion ?? null;
+  } catch {
+    return [];
+  }
+  if (typeof baseVersion !== 'string' || semver.valid(baseVersion) !== baseVersion) return [];
+  if (!semver.gt(manifest.trackVersion, baseVersion)) {
+    return [
+      `track "${dirName}" changed relative to ${baseDisplayRef} without strictly incrementing trackVersion (base: ${baseVersion}, current: ${manifest.trackVersion})`,
+    ];
+  }
+  return [];
 }
 
 function buildCleanEnv() {
@@ -195,126 +265,14 @@ function loadJsonFile(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function resolveJsonPointer(root, ref) {
-  if (typeof ref !== 'string' || !ref.startsWith('#/')) {
-    throw new Error(`Unsupported JSON Schema $ref: ${ref}`);
-  }
-  let cur = root;
-  for (const part of ref.slice(2).split('/')) {
-    const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (cur === null || typeof cur !== 'object' || !Object.hasOwn(cur, key)) {
-      throw new Error(`Unresolved JSON Schema $ref: ${ref}`);
-    }
-    cur = cur[key];
-  }
-  return cur;
-}
-
-function matchesJsonType(type, value) {
-  switch (type) {
-    case 'null': return value === null;
-    case 'boolean': return typeof value === 'boolean';
-    case 'string': return typeof value === 'string';
-    case 'number': return typeof value === 'number' && Number.isFinite(value);
-    case 'integer': return typeof value === 'number' && Number.isInteger(value);
-    case 'array': return Array.isArray(value);
-    case 'object': return value !== null && typeof value === 'object' && !Array.isArray(value);
-    default: return false;
-  }
-}
-
-/**
- * Compact zero-dependency Draft 2020-12 subset validator supporting the keywords
- * used in schemas/*.schema.json: $ref, type, const, enum, pattern, minLength,
- * maxLength, minimum, minItems, uniqueItems, required, properties, patternProperties,
- * additionalProperties, and items.
- */
-function validateJsonSchema(schema, value, pointer = '$', rootSchema = schema) {
-  const errors = [];
-  if (schema.$ref) {
-    const target = resolveJsonPointer(rootSchema, schema.$ref);
-    errors.push(...validateJsonSchema(target, value, pointer, rootSchema));
-  }
-  if (schema.type !== undefined) {
-    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
-    if (!allowed.some((t) => matchesJsonType(t, value))) {
-      errors.push(`${pointer}: expected type ${allowed.join('|')}`);
-      return errors;
-    }
-  }
-  if (Object.hasOwn(schema, 'const') && value !== schema.const) {
-    errors.push(`${pointer}: must equal ${JSON.stringify(schema.const)}`);
-  }
-  if (schema.enum && !schema.enum.some((entry) => entry === value)) {
-    errors.push(`${pointer}: must be one of ${schema.enum.map((e) => JSON.stringify(e)).join(', ')}`);
-  }
-  if (typeof value === 'string') {
-    if (schema.minLength !== undefined && value.length < schema.minLength) {
-      errors.push(`${pointer}: length must be >= ${schema.minLength}`);
-    }
-    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
-      errors.push(`${pointer}: length must be <= ${schema.maxLength}`);
-    }
-    if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) {
-      errors.push(`${pointer}: does not match pattern ${schema.pattern}`);
-    }
-  }
-  if (typeof value === 'number' && schema.minimum !== undefined && value < schema.minimum) {
-    errors.push(`${pointer}: must be >= ${schema.minimum}`);
-  }
-  if (Array.isArray(value)) {
-    if (schema.minItems !== undefined && value.length < schema.minItems) {
-      errors.push(`${pointer}: must contain at least ${schema.minItems} item(s)`);
-    }
-    if (schema.uniqueItems === true) {
-      const seenItems = new Set();
-      for (let i = 0; i < value.length; i++) {
-        const key = JSON.stringify(value[i]);
-        if (seenItems.has(key)) {
-          errors.push(`${pointer}[${i}]: duplicate item not allowed`);
-        } else {
-          seenItems.add(key);
-        }
-      }
-    }
-    if (schema.items) {
-      for (let i = 0; i < value.length; i++) {
-        errors.push(...validateJsonSchema(schema.items, value[i], `${pointer}[${i}]`, rootSchema));
-      }
-    }
-  }
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    if (schema.required) {
-      for (const req of schema.required) {
-        if (!Object.hasOwn(value, req)) {
-          errors.push(`${pointer}: missing required property "${req}"`);
-        }
-      }
-    }
-    const props = schema.properties ?? {};
-    const patProps = schema.patternProperties ? Object.entries(schema.patternProperties).map(([p, s]) => [new RegExp(p), s]) : [];
-    for (const [key, propVal] of Object.entries(value)) {
-      let matched = false;
-      if (Object.hasOwn(props, key)) {
-        matched = true;
-        errors.push(...validateJsonSchema(props[key], propVal, `${pointer}.${key}`, rootSchema));
-      }
-      for (const [re, patSchema] of patProps) {
-        if (re.test(key)) {
-          matched = true;
-          errors.push(...validateJsonSchema(patSchema, propVal, `${pointer}.${key}`, rootSchema));
-        }
-      }
-      if (!matched && schema.additionalProperties !== undefined) {
-        if (schema.additionalProperties === false) {
-          errors.push(`${pointer}: unexpected property "${key}"`);
-        } else if (typeof schema.additionalProperties === 'object') {
-          errors.push(...validateJsonSchema(schema.additionalProperties, propVal, `${pointer}.${key}`, rootSchema));
-        }
-      }
-    }
-  }
-  return errors;
+function runAjvValidator(validate, value, label) {
+  if (validate(value)) return [];
+  return (validate.errors ?? []).map((err) => {
+    const extra = err.keyword === 'additionalProperties' && err.params?.additionalProperty
+      ? ` ("${err.params.additionalProperty}")`
+      : '';
+    return `${label}${err.instancePath}: ${err.message}${extra}`;
+  });
 }
 
 function loadAndVerifySchemas() {
@@ -324,7 +282,14 @@ function loadAndVerifySchemas() {
   const metricsSchema = loadJsonFile(path.join(SCHEMAS_DIR, 'metrics.schema.json'));
   const metricsCatalog = loadJsonFile(path.join(SCHEMAS_DIR, 'metrics.catalog.json'));
 
-  const errors = validateJsonSchema(metricsSchema, metricsCatalog, 'metrics.catalog');
+  const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true });
+  ajv.addSchema(graderResultsSchema);
+  const validateMetrics = ajv.compile(metricsSchema);
+  const validateExam = ajv.compile(examSchema);
+  const validateHandoffQa = ajv.compile(handoffQaSchema);
+  const resultValidators = {};
+
+  const errors = runAjvValidator(validateMetrics, metricsCatalog, 'metrics.catalog');
   if (errors.length === 0) {
     const dimIds = new Set();
     for (const dim of metricsCatalog.dimensions) {
@@ -341,8 +306,11 @@ function loadAndVerifySchemas() {
     }
   }
   for (const defName of ['taskAssertionResults', 'faultInjectionResults', 'cleanupCheckResult']) {
-    if (!graderResultsSchema?.$defs?.[defName]) {
+    const fn = ajv.getSchema(`${graderResultsSchema.$id}#/$defs/${defName}`);
+    if (!fn) {
       errors.push(`schemas/grader-results.schema.json missing $defs.${defName}`);
+    } else {
+      resultValidators[defName] = fn;
     }
   }
   const gradersDtsPath = path.join(SCHEMAS_DIR, 'graders.d.ts');
@@ -354,9 +322,19 @@ function loadAndVerifySchemas() {
   const skillDir = path.join(REPO_ROOT, 'skills', 'daytwobench-track');
   if (fs.existsSync(skillDir)) {
     hasSkillTemplates = true;
-    errors.push(...verifySkillTemplates(skillDir, { examSchema, handoffQaSchema }));
+    errors.push(...verifySkillTemplates(skillDir, { validateExam, validateHandoffQa }));
   }
-  return { examSchema, handoffQaSchema, graderResultsSchema, metricsCatalog, hasSkillTemplates, errors };
+  return {
+    examSchema,
+    handoffQaSchema,
+    graderResultsSchema,
+    metricsCatalog,
+    validateExam,
+    validateHandoffQa,
+    resultValidators,
+    hasSkillTemplates,
+    errors,
+  };
 }
 
 function validateTasksAndEpochs(tasks, epochs, { prefix = '', validateTaskFields = null } = {}) {
@@ -452,7 +430,7 @@ function verifySkillTemplates(skillDir, schemas) {
 
   let knownTaskIds = new Set();
   if (tplExam !== null) {
-    errors.push(...validateJsonSchema(schemas.examSchema, tplExam, 'assets/templates/exam.json'));
+    errors.push(...runAjvValidator(schemas.validateExam, tplExam, 'assets/templates/exam.json'));
     if (Array.isArray(tplExam.tasks)) {
       const res = validateTasksAndEpochs(tplExam.tasks, tplExam.epochs, {
         prefix: 'assets/templates/exam.json ',
@@ -463,7 +441,7 @@ function verifySkillTemplates(skillDir, schemas) {
   }
 
   if (tplQa !== null) {
-    errors.push(...validateJsonSchema(schemas.handoffQaSchema, tplQa, 'assets/templates/handoff-qa.json'));
+    errors.push(...runAjvValidator(schemas.validateHandoffQa, tplQa, 'assets/templates/handoff-qa.json'));
     if (tplExam !== null && Array.isArray(tplExam.tasks) && Array.isArray(tplQa)) {
       errors.push(
         ...validateTaskIdCoverage(tplExam.tasks, knownTaskIds, tplQa, {
@@ -493,7 +471,7 @@ function validateManifest(trackDir, dirName, schemas) {
     return { manifest: null, errors: [`invalid JSON in exam.json: ${err.message}`] };
   }
 
-  for (const err of validateJsonSchema(schemas.examSchema, manifest, 'exam.json')) {
+  for (const err of runAjvValidator(schemas.validateExam, manifest, 'exam.json')) {
     errors.push(err);
   }
 
@@ -639,7 +617,7 @@ function validateHandoffQa(trackDir, manifest, schemas) {
     return [`invalid handoff-qa.json: ${err.message}`];
   }
 
-  for (const err of validateJsonSchema(schemas.handoffQaSchema, qa, 'handoff-qa.json')) {
+  for (const err of runAjvValidator(schemas.validateHandoffQa, qa, 'handoff-qa.json')) {
     errors.push(err);
   }
 
@@ -886,7 +864,7 @@ function runAntiFreePass(trackDir, manifest, seedTmpDir, cleanEnv, schemas) {
 
   const errors = [];
   const modeByTask = new Map(manifest.tasks.map((t) => [t.id, t.verificationMode ?? 'black_box']));
-  const assertionListSchema = schemas.graderResultsSchema.$defs.taskAssertionResults;
+  const validateAssertionList = schemas.resultValidators.taskAssertionResults;
   const passedTasks = [];
 
   for (const item of res.data.items ?? []) {
@@ -895,12 +873,7 @@ function runAntiFreePass(trackDir, manifest, seedTmpDir, cleanEnv, schemas) {
       errors.push(`${item.taskId} threw exception instead of returning TaskAssertionResult[]: ${item.message}`);
       continue;
     }
-    const shapeErrs = validateJsonSchema(
-      assertionListSchema,
-      item.rows,
-      `${item.taskId} result`,
-      schemas.graderResultsSchema,
-    );
+    const shapeErrs = runAjvValidator(validateAssertionList, item.rows, `${item.taskId} result`);
     if (shapeErrs.length > 0) {
       errors.push(...shapeErrs);
       continue;
@@ -941,12 +914,7 @@ function runCleanupShapeCheck(trackDir, manifest, seedTmpDir, cleanEnv, schemas)
     cleanEnv,
   );
   if (!res.ok) return [`cleanup check failed to execute: ${res.error}`];
-  const errors = validateJsonSchema(
-    schemas.graderResultsSchema.$defs.cleanupCheckResult,
-    res.data,
-    'cleanup result',
-    schemas.graderResultsSchema,
-  );
+  const errors = runAjvValidator(schemas.resultValidators.cleanupCheckResult, res.data, 'cleanup result');
   if (errors.length === 0 && res.data.passed !== (res.data.findings.length === 0)) {
     errors.push(
       `cleanup result.passed (${res.data.passed}) must equal (findings.length === 0) (findings.length=${res.data.findings.length})`,
@@ -979,7 +947,7 @@ function runCleanupSelfTest(trackDir, manifest, cleanEnv) {
   return errors;
 }
 
-function verifyTrack(tracksDir, dirName, cleanEnv, schemas) {
+function verifyTrack(tracksDir, dirName, cleanEnv, schemas, baseCtx = null) {
   const trackDir = path.join(tracksDir, dirName);
   const start = Date.now();
   const checks = {};
@@ -1016,6 +984,7 @@ function verifyTrack(tracksDir, dirName, cleanEnv, schemas) {
   if (!manifest || schemaErrs.length > 0) {
     return {
       trackId: dirName,
+      trackVersion: typeof manifest?.trackVersion === 'string' ? manifest.trackVersion : '-',
       tasks: manifest?.tasks?.length ?? 0,
       passed: false,
       digest,
@@ -1023,6 +992,14 @@ function verifyTrack(tracksDir, dirName, cleanEnv, schemas) {
       errors: allErrors,
       elapsedMs: Date.now() - start,
     };
+  }
+
+  // 3b. Monotonic trackVersion bump check against Git base ref (when --base is passed)
+  if (baseCtx) {
+    record(
+      'version-bump',
+      checkVersionBump(REPO_ROOT, tracksDir, dirName, manifest, baseCtx.commit, baseCtx.displayRef),
+    );
   }
 
   // 4. Comprehension rubric schema & taskIds linkage (non-short-circuiting)
@@ -1057,6 +1034,7 @@ function verifyTrack(tracksDir, dirName, cleanEnv, schemas) {
 
   return {
     trackId: dirName,
+    trackVersion: manifest.trackVersion,
     tasks: manifest.tasks.length,
     passed: allErrors.length === 0,
     digest,
@@ -1067,7 +1045,14 @@ function verifyTrack(tracksDir, dirName, cleanEnv, schemas) {
 }
 
 function main() {
-  const { tracksDir, tracksDirExplicit, onlyTrack } = parseArgs(process.argv.slice(2));
+  const { tracksDir, tracksDirExplicit, onlyTrack, baseRef } = parseArgs(process.argv.slice(2));
+  let baseCtx = null;
+  if (baseRef !== null) {
+    baseCtx = {
+      commit: resolveGitBaseRef(REPO_ROOT, baseRef),
+      displayRef: baseRef,
+    };
+  }
   const schemas = loadAndVerifySchemas();
   console.log('Schemas Verification');
   console.log('--------------------');
@@ -1093,6 +1078,13 @@ function main() {
     console.error(`Tracks directory not found: ${tracksDir}`);
     process.exit(1);
   }
+  if (baseCtx) {
+    const tracksRel = path.relative(REPO_ROOT, tracksDir);
+    if (tracksRel.startsWith('..') || path.isAbsolute(tracksRel)) {
+      console.error(`--base requires --tracks-dir inside repository root: ${tracksDir}`);
+      process.exit(1);
+    }
+  }
   const cleanEnv = buildCleanEnv();
   const trackDirs = fs.readdirSync(tracksDir, { withFileTypes: true })
     .filter((ent) => ent.isDirectory() && !ent.name.startsWith('.'))
@@ -1111,7 +1103,7 @@ function main() {
 
   const results = [];
   for (const name of trackDirs) {
-    const res = verifyTrack(tracksDir, name, cleanEnv, schemas);
+    const res = verifyTrack(tracksDir, name, cleanEnv, schemas, baseCtx);
     results.push(res);
     if (!res.passed) {
       console.error(`\nFAIL ${res.trackId}:`);
@@ -1121,13 +1113,17 @@ function main() {
 
   console.log('\nTrack Verification Summary');
   console.log('--------------------------');
-  const header = `${'Track'.padEnd(14)} ${'Tasks'.padStart(5)}  ${'Status'.padEnd(6)}  ${'Time'.padStart(7)}  SHA-256 Digest`;
+  const trackCol = Math.max(14, ...results.map((r) => r.trackId.length));
+  const verCol = Math.max(7, ...results.map((r) => (r.trackVersion ?? '-').length));
+  const header = `${'Track'.padEnd(trackCol)}  ${'Version'.padEnd(verCol)}  ${'Tasks'.padStart(5)}  ${'Status'.padEnd(6)}  ${'Time'.padStart(7)}  SHA-256 Digest`;
   console.log(header);
   console.log('-'.repeat(header.length + 50));
   for (const r of results) {
     const status = r.passed ? 'PASS' : 'FAIL';
     const sec = `${(r.elapsedMs / 1000).toFixed(1)}s`;
-    console.log(`${r.trackId.padEnd(14)} ${String(r.tasks).padStart(5)}  ${status.padEnd(6)}  ${sec.padStart(7)}  ${r.digest}`);
+    console.log(
+      `${r.trackId.padEnd(trackCol)}  ${(r.trackVersion ?? '-').padEnd(verCol)}  ${String(r.tasks).padStart(5)}  ${status.padEnd(6)}  ${sec.padStart(7)}  ${r.digest}`,
+    );
   }
 
   const passedCount = results.filter((r) => r.passed).length;

@@ -4,11 +4,12 @@ Guidance for AI coding agents working in the DayTwoBench repository.
 
 ## Verification Commands
 
-Keep `scripts/verify-tracks.mjs` free of third-party dependencies (Node.js >= 22.18.0 built-ins only, no `npm install` required):
+Install root devDependencies with `pnpm install --frozen-lockfile` (Node.js >= 22.18.0), then run the verifier:
 
 ```sh
-node scripts/verify-tracks.mjs
+pnpm run verify:tracks
 node scripts/verify-tracks.mjs --track <track-id>   # Single track
+node scripts/verify-tracks.mjs --base origin/main   # Enforce trackVersion bumps on edits
 ```
 
 ## Repository Layout
@@ -22,5 +23,5 @@ node scripts/verify-tracks.mjs --track <track-id>   # Single track
 ## Boundaries
 
 - **Avoid duplicating contracts:** Reference canonical schemas or source definitions instead of repeating field tables, signatures, or rule lists in prose.
-- **Track neutrality & immutability:** Public tracks under `tracks/` must stay strictly workflow-agnostic (zero workflow/methodology names, benchmark-meta spoilers, external runtime dependencies, or host paths). Never mutate published tracks.
+- **Track neutrality & versioning:** Public tracks under `tracks/` must stay strictly workflow-agnostic (zero workflow/methodology names, benchmark-meta spoilers, external runtime dependencies, or host paths). Any modification to a published track must strictly increment `trackVersion` in `exam.json`.
 - **Keep authoring scratch untracked:** Never commit `_dev-ref/`, run outputs, or disposable scratch files into Git.

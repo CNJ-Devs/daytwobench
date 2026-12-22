@@ -42,17 +42,19 @@ Cuatro dimensiones principales respaldadas por 53 métricas autodescriptivas (in
 | [`docs/methodology.md`](../docs/methodology.md) | Diseño experimental, cuatro dimensiones principales, principios de integridad y límites metodológicos |
 | [`docs/track-contract.md`](../docs/track-contract.md) | Estructura de paquetes de track independiente del flujo de trabajo, reglas de neutralidad, `protectedPaths`, contratos de evaluación y resúmenes canónicos |
 | [`schemas/`](../schemas/) | Seis contratos canónicos: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json) y [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Verificador sin conexión y sin dependencias para esquemas, higiene de tracks, neutralidad, contratos de evaluación y resúmenes SHA-256 canónicos |
+| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Verificador sin conexión para esquemas, higiene de tracks, neutralidad, contratos de evaluación, incrementos monótonos de `trackVersion` y resúmenes SHA-256 canónicos |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | Skill de autoría, evaluación y calibración ciega de tracks (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## Verificación sin conexión
 
-Requiere **Node.js >= 22.18.0** (solo módulos integrados, cero dependencias de terceros; no requiere `npm install`).
+Requiere **Node.js >= 22.18.0** y **pnpm** (`packageManager: pnpm@9.0.0`).
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -65,7 +67,7 @@ Consulta [`docs/methodology.md`](../docs/methodology.md#4-evaluation-integrity-p
 
 - **Denominadores estrictos** — Las ejecuciones detenidas tempranamente permanecen como resultados terminales; las tasas de aprobación dividen por el tamaño total del track o época, mientras que los promedios de costo y duración dividen solo por las tareas intentadas.
 - **Evaluación ciega y antitrampas** — `protectedPaths` bloqueados, aislamiento sin conexión y escaneos deterministas de diffs/logs previenen el debilitamiento de pruebas y la filtración de flujos de trabajo.
-- **Identidad de entrada y tracks inmutables** — Los resúmenes SHA-256 canónicos establecen la identidad de entrada y los niveles de confianza; los tracks publicados permanecen congelados para reproducibilidad independiente.
+- **Identidad de entrada y snapshots versionados** — `trackVersion` y los resúmenes SHA-256 canónicos establecen la identidad de entrada y los niveles de confianza; cualquier modificación a un track publicado debe incrementar estrictamente `trackVersion` para preservar la reproducibilidad independiente sin mezclar resultados entre versiones.
 - **Honestidad estadística** — Las ejecuciones de múltiples intentos informan varianza, fiabilidad `pass^k` e intervalos de significación pareados, marcando diferencias no significativas como `n.s.`.
 
 ## Cita

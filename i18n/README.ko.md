@@ -42,17 +42,19 @@
 | [`docs/methodology.md`](../docs/methodology.md) | 실험 설계, 4개 핵심 차원, 무결성 원칙 및 방법론적 경계 |
 | [`docs/track-contract.md`](../docs/track-contract.md) | 워크플로우 독립적 트랙 구조, 중립성 규칙, `protectedPaths`, 채점기 계약 및 정규 다이제스트 |
 | [`schemas/`](../schemas/) | 6개 표준 계약: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json), [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 스키마, 위생, 중립성, 채점기 계약 및 정규 SHA-256 다이제스트를 검사하는 무의존성 오프라인 검증기 |
+| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 스키마, 위생, 중립성, 채점기 계약, `trackVersion` 단조 증가 및 정규 SHA-256 다이제스트를 검사하는 오프라인 검증기 |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 트랙 작성, 채점 설계 및 블라인드 보정 스킬(`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## 오프라인 검증
 
-**Node.js >= 22.18.0**이 필요합니다(내장 모듈만 사용, 외부 의존성 없음, `npm install` 불필요).
+**Node.js >= 22.18.0** 및 **pnpm**(`packageManager: pnpm@9.0.0`)이 필요합니다.
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -65,7 +67,7 @@ node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 
 - **엄격한 분모 적용** — 조기 종료된 실행도 최종 결과로 유지합니다. 통과율은 전체 트랙 또는 에폭 크기로 나누며, 비용·시간 평균은 실제 시도한 태스크만으로 계산합니다.
 - **블라인드 평가 및 어뷰징 방지** — 잠긴 `protectedPaths`, 오프라인 샌드박싱, 결정론적 diff/로그 스캔으로 테스트 약화 및 워크플로우 정보 유출을 차단합니다.
-- **입력 동일성 및 불변 트랙** — 정규 SHA-256 다이제스트로 입력 동일성과 신뢰 등급을 확립하며, 공개 트랙은 독립 재현성을 위해 동결 유지됩니다.
+- **입력 동일성 및 버전 관리되는 트랙 스냅샷** — `trackVersion`과 정규 SHA-256 다이제스트로 입력 동일성과 신뢰 등급을 확립하며, 공개 트랙을 수정할 때는 반드시 `trackVersion`을 엄격히 증가시켜 버전 간 결과 혼재 없이 독립 재현성을 유지합니다.
 - **통계적 정직성** — 다중 시행에서는 분산, `pass^k` 신뢰도 및 대응 유의성 구간을 보고하고, 통계적으로 유의하지 않은 차이는 `n.s.`로 표시합니다.
 
 ## 인용

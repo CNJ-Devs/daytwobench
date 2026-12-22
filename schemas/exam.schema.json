@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://daytwobench.dev/schemas/exam.schema.json",
   "title": "DayTwoBench Track Manifest (exam.json)",
-  "description": "Authoritative manifest schema for a workflow-agnostic DayTwoBench track package under tracks/<track-id>/exam.json. Cross-field and filesystem invariants (trackId matching directory name, sequential task order, ordered non-overlapping epochs partition, and referenced file existence) are enforced by scripts/verify-tracks.mjs.",
+  "description": "Authoritative manifest schema for a workflow-agnostic DayTwoBench track package under tracks/<track-id>/exam.json. Cross-field, filesystem, and version invariants (trackId matching directory name, sequential task order, ordered non-overlapping epochs partition, referenced file existence, and monotonic trackVersion bumps against a Git base) are enforced by scripts/verify-tracks.mjs.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "trackId",
+    "trackVersion",
     "title",
     "kind",
     "language",
@@ -30,6 +31,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
       "description": "Unique track identifier. Must exactly match the parent directory name under tracks/."
+    },
+    "trackVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?$",
+      "description": "Strict SemVer 2.0.0 track content version without build metadata (for example 0.1.0 or 1.0.0-rc.1). Included in the canonical SHA-256 digest; any modification to a published track must strictly increment trackVersion."
     },
     "title": {
       "type": "string",
