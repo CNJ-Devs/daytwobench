@@ -2,6 +2,7 @@
   "$schema": "../../schemas/exam.schema.json",
   "schemaVersion": 1,
   "trackId": "wX-gf-lang",
+  "trackVersion": "0.1.0",
   "title": "ServiceName — Long-Horizon Stewardship",
   "displayName": "ServiceName",
   "subtitle": "Domain · Stack Kind",

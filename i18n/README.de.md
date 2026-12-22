@@ -42,17 +42,19 @@ Vier Kerndimensionen, gestützt auf 53 selbstbeschreibende Metriken (einschließ
 | [`docs/methodology.md`](../docs/methodology.md) | Versuchsdesign, vier Kerndimensionen, Integritätsprinzipien und methodische Grenzen |
 | [`docs/track-contract.md`](../docs/track-contract.md) | Workflow-agnostische Track-Struktur, Neutralitätsregeln, `protectedPaths`, Grader-Verträge und kanonische Digests |
 | [`schemas/`](../schemas/) | Sechs kanonische Verträge: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json) und [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Abhängigkeitsfreier Offline-Prüfer für Schemas, Track-Hygiene, Neutralität, Grader-Verträge und kanonische SHA-256-Digests |
+| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Offline-Prüfer für Schemas, Track-Hygiene, Neutralität, Grader-Verträge, monotone `trackVersion`-Erhöhungen und kanonische SHA-256-Digests |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | Skill für Track-Erstellung, Grader-Design und blinde Kalibrierung (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## Offline-Verifizierung
 
-Erfordert **Node.js >= 22.18.0** (nur integrierte Module, keine Drittanbieter-Abhängigkeiten — kein `npm install` erforderlich).
+Erfordert **Node.js >= 22.18.0** und **pnpm** (`packageManager: pnpm@9.0.0`).
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -65,7 +67,7 @@ Die vollständigen Regeln stehen in [`docs/methodology.md`](../docs/methodology.
 
 - **Strikte Nenner** — Frühzeitig gestoppte Läufe bleiben Endergebnisse; Erfolgsquoten teilen durch die volle Track- oder Epochengröße, während Kosten- und Zeitmittelwerte ausschließlich die versuchten Aufgaben einbeziehen.
 - **Blinde Bewertung &amp; Schutz vor Manipulation** — Gesperrte `protectedPaths`, Offline-Sandboxing und deterministische Diff-/Log-Scans verhindern abgeschwächte Tests und Workflow-Leaks.
-- **Eingabeidentität &amp; unveränderliche Tracks** — Kanonische SHA-256-Digests bestimmen Eingabeidentität und Vertrauensstufen; veröffentlichte Tracks bleiben für unabhängige Reproduzierbarkeit eingefroren.
+- **Eingabeidentität &amp; versionierte Track-Snapshots** — `trackVersion` und kanonische SHA-256-Digests bestimmen Eingabeidentität und Vertrauensstufen; jede Änderung an einem veröffentlichten Track muss `trackVersion` strikt erhöhen, damit Snapshots unabhängig reproduzierbar bleiben und Ergebnisse verschiedener Versionen nicht vermischt werden.
 - **Statistische Ehrlichkeit** — Läufe mit mehreren Versuchen berichten Varianz, `pass^k`-Zuverlässigkeit und gepaarte Signifikanzintervalle; nicht signifikante Differenzen werden als `n.s.` markiert.
 
 ## Zitation

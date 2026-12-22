@@ -42,17 +42,19 @@
 | [`docs/methodology.md`](../docs/methodology.md) | 実験設計、4 つのコア評価軸、健全性原則、手法上の境界 |
 | [`docs/track-contract.md`](../docs/track-contract.md) | ワークフロー非依存のトラック構成、中立性ルール、`protectedPaths`、採点器コントラクト、正規ダイジェスト |
 | [`schemas/`](../schemas/) | 6 つの正本コントラクト：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | スキーマ、衛生性、中立性、採点器コントラクト、正規 SHA-256 ダイジェストを検証する依存ゼロのオフライン検証スクリプト |
+| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | スキーマ、衛生性、中立性、採点器コントラクト、`trackVersion` 単調増加、正規 SHA-256 ダイジェストを検証するオフライン検証スクリプト |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | トラック作成・採点設計・ブラインド校正スキル（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
 
 ## オフライン検証
 
-**Node.js >= 22.18.0** が必要です（組み込みモジュールのみ、サードパーティ依存ゼロ、`npm install` 不要）。
+**Node.js >= 22.18.0** と **pnpm**（`packageManager: pnpm@9.0.0`）が必要です。
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -65,7 +67,7 @@ node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 
 - **厳密な分母定義** — 早期終了した実行も最終結果として保持し、通過率はトラック・エポック全体数で割り、コスト・時間平均は試行済みタスクのみで算出します。
 - **ブラインド評価と不正防止** — ロックされた `protectedPaths`、オフライン隔離、決定論的な差分・ログ検査により、テスト弱体化やワークフロー情報漏洩を防ぎます。
-- **入力同一性と不変トラック** — 正規 SHA-256 ダイジェストで入力同一性と信頼階層を確定し、公開トラックは独立再現のため凍結維持します。
+- **入力同一性とバージョン管理されたトラックスナップショット** — `trackVersion` と正規 SHA-256 ダイジェストで入力同一性と信頼階層を確定し、公開トラックへの変更は必ず `trackVersion` を厳密に増加させて、スナップショットごとの独立再現性とスコアの非混在を保ちます。
 - **統計的誠実性** — 複数試行では分散、`pass^k` 信頼性、対応あり信頼区間を報告し、有意差のない差分は `n.s.` と表記します。
 
 ## 引用

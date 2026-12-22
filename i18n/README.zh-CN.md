@@ -42,17 +42,19 @@
 | [`docs/methodology.md`](../docs/methodology.md) | 实验设计、四大核心维度、诚信原则与方法论边界 |
 | [`docs/track-contract.md`](../docs/track-contract.md) | 工作流无关赛道包结构、中立性规则、`protectedPaths`、评分器契约与规范摘要 |
 | [`schemas/`](../schemas/) | 六份正本契约：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 零第三方依赖离线校验器，检查 Schema、赛道卫生性、中立性、评分器契约与规范 SHA-256 摘要 |
+| [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 离线校验器，检查 Schema、赛道卫生性、中立性、评分器契约、`trackVersion` 单调递增与规范 SHA-256 摘要 |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 赛道编写、评分器设计与盲测校准 Skill（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
 
 ## 离线校验
 
-需要 **Node.js >= 22.18.0**（仅使用内置模块，零第三方依赖，无需 `npm install`）。
+需要 **Node.js >= 22.18.0** 与 **pnpm**（`packageManager: pnpm@9.0.0`）。
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -65,7 +67,7 @@ node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 
 - **严格分母** — 提前中止的运行保留为终态结果；通过率按完整赛道或阶段总数计算，成本与耗时均值仅按实际尝试的任务计算。
 - **盲测与防作弊** — 锁定 `protectedPaths`、离线沙箱与确定性 diff/日志扫描，防止弱化测试或泄露工作流身份。
-- **输入身份与不可变赛道** — 规范 SHA-256 摘要确立输入身份与信任等级；已发布赛道保持冻结以便独立复现。
+- **输入身份与版本化赛道快照** — `trackVersion` 与规范 SHA-256 摘要共同确立输入身份与信任等级；任何对已发布赛道的修改都必须严格递增 `trackVersion`，确保各快照独立可复现且结果不会跨版本混比。
 - **统计诚实** — 多次试验报告方差、`pass^k` 可靠性与配对显著性区间，无显著差异的结果标注 `n.s.`。
 
 ## 引用

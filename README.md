@@ -40,17 +40,19 @@ Four core evaluation dimensions are backed by 53 self-describing metrics (includ
 | [`docs/methodology.md`](docs/methodology.md) | Experimental design, four core dimensions, integrity principles, and methodological boundaries |
 | [`docs/track-contract.md`](docs/track-contract.md) | Workflow-agnostic track package layout, neutrality rules, `protectedPaths`, grader contracts, and canonical digests |
 | [`schemas/`](schemas/) | Six canonical contracts: [`exam.schema.json`](schemas/exam.schema.json), [`handoff-qa.schema.json`](schemas/handoff-qa.schema.json), [`grader-results.schema.json`](schemas/grader-results.schema.json), [`graders.d.ts`](schemas/graders.d.ts), [`metrics.schema.json`](schemas/metrics.schema.json), and [`metrics.catalog.json`](schemas/metrics.catalog.json) |
-| [`scripts/verify-tracks.mjs`](scripts/verify-tracks.mjs) | Zero-dependency offline verifier for schemas, track hygiene, neutrality, grader contracts, and canonical SHA-256 digests |
+| [`scripts/verify-tracks.mjs`](scripts/verify-tracks.mjs) | Offline verifier for schemas, track hygiene, neutrality, grader contracts, monotonic `trackVersion` bumps, and canonical SHA-256 digests |
 | [`skills/daytwobench-track/`](skills/daytwobench-track/SKILL.md) | Track authoring, grading, and blind-calibration skill (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
 
 ## Offline Verification
 
-Requires **Node.js >= 22.18.0** (built-in modules only, zero third-party dependencies — no `npm install` required).
+Requires **Node.js >= 22.18.0** and **pnpm** (`packageManager: pnpm@9.0.0`).
 
 ```sh
+pnpm install --frozen-lockfile
+
 # Verify schemas and any tracks under ./tracks
 node scripts/verify-tracks.mjs
-# or: npm run verify:tracks
+# or: pnpm run verify:tracks
 
 # Verify an external track directory or a single track package
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
@@ -63,7 +65,7 @@ See [`docs/methodology.md`](docs/methodology.md#4-evaluation-integrity-principle
 
 - **Strict denominators** — Early-stopped runs remain terminal results; pass rates divide by full track or epoch sizes while cost and duration means divide strictly by attempted tasks.
 - **Blind evaluation & anti-gaming** — Locked `protectedPaths`, offline sandboxing, and deterministic diff/log scans guard against test weakening and workflow leakage.
-- **Input identity & immutable tracks** — Canonical SHA-256 digests establish input identity and trust tiers; published tracks remain frozen for independent reproducibility.
+- **Input identity & versioned track snapshots** — `trackVersion` and canonical SHA-256 digests establish input identity and trust tiers; any modification to a published track must strictly increment `trackVersion` so snapshots stay independently reproducible without mixing results across versions.
 - **Statistical honesty** — Multi-trial runs report variance, `pass^k` reliability, and paired significance intervals, marking non-significant deltas as `n.s.`.
 
 ## Citation

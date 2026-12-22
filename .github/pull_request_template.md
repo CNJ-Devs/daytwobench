@@ -2,7 +2,7 @@
 <!-- What changed, why, and any linked issues (e.g. Fixes #123). -->
 
 ## Compatibility & Digest Impact
-<!-- Note any impact on `schemas/`, the offline verifier, or canonical track SHA-256 digests, or write `None.`. Published tracks are immutable. -->
+<!-- Note any impact on `schemas/`, the offline verifier, or canonical track SHA-256 digests, or write `None.`. Any modification to a published track must strictly increment `trackVersion` in `exam.json`. -->
 
 ## Verification
 <!-- Exact command(s) run and observed output (e.g. `node scripts/verify-tracks.mjs`). -->

@@ -36,7 +36,7 @@ Machine-readable files under `schemas/` are the single source of truth for track
 - **[`schemas/grader-results.schema.json`](../schemas/grader-results.schema.json)** — Runtime JSON Schema definitions for return payloads produced by `assertions.mjs`, `faults.mjs`, and `cleanup.mjs`.
 - **[`schemas/graders.d.ts`](../schemas/graders.d.ts)** — Canonical TypeScript export and input signatures for `assertions.mjs`, `faults.mjs`, and optional `cleanup.mjs`.
 
-Beyond structural schema checks, `scripts/verify-tracks.mjs` enforces cross-field and filesystem invariants that JSON Schema alone cannot express: `trackId` equals the parent directory name, all referenced paths stay safely inside the track without symlinks, `tasks[].order` increases sequentially from `1`, `epochs` partition all tasks in exact order with unique IDs, and non-glob `protectedPaths` exist inside `seed/`.
+Beyond structural schema checks, `scripts/verify-tracks.mjs` enforces cross-field and filesystem invariants that JSON Schema alone cannot express: `trackId` equals the parent directory name, `trackVersion` is strict SemVer 2.0.0 without build metadata (and strictly increments on any modification when `--base <git-ref>` is supplied), all referenced paths stay safely inside the track without symlinks, `tasks[].order` increases sequentially from `1`, `epochs` partition all tasks in exact order with unique IDs, and non-glob `protectedPaths` exist inside `seed/`.
 
 ## Neutrality rules
 
@@ -59,16 +59,17 @@ The host runner executes each grader module inside an isolated Node worker with 
 
 ## Canonical digest
 
-A track's canonical digest is a deterministic SHA-256 over every regular file under the track directory (ignoring `.git` and `node_modules`). Entries are sorted lexicographically by POSIX relative path and fed as `file:<rel>\0<raw-bytes>\0`.
+A track's canonical digest is a deterministic SHA-256 over every regular file under the track directory (ignoring `.git` and `node_modules`), including `exam.json` and its `trackVersion`. Entries are sorted lexicographically by POSIX relative path and fed as `file:<rel>\0<raw-bytes>\0`.
 
-This unkeyed digest establishes **input identity**—proving across machines or platforms that the exact same unmodified track package was used. It is not a cryptographic score signature; **result credibility** comes from open reproducibility and independent offline sandbox re-grading against the published track.
+This unkeyed digest binds `(trackId, trackVersion, canonicalDigest)` to establish **input identity**—proving across machines or platforms that the exact same unmodified track snapshot was used. It is not a cryptographic score signature; **result credibility** comes from open reproducibility and independent offline sandbox re-grading against the published track.
 
 ## Offline verification
 
-Run the standalone repository verifier (zero third-party dependencies, Node.js >= 22.18.0 built-ins only):
+Run the standalone repository verifier (Node.js >= 22.18.0; run `pnpm install --frozen-lockfile` first):
 
 ```sh
-node scripts/verify-tracks.mjs
+pnpm run verify:tracks
+node scripts/verify-tracks.mjs --base <git-ref>   # Enforce monotonic trackVersion bumps on modified tracks
 ```
 
-It verifies `schemas/` (`metrics.catalog.json` against `metrics.schema.json`, `grader-results.schema.json`, and `graders.d.ts`) and authoring skill starter templates, validates every track's `exam.json` and `graders/handoff-qa.json` (including `taskIds` linkage for `open_rubric`/`hybrid` tasks), and checks hygiene, neutrality, ESM grader imports, cleanup self-tests, clean `seed/` baseline execution, live grader return shapes, and anti-free-pass invariants before printing each track's canonical SHA-256 digest.
+It verifies `schemas/` (`metrics.catalog.json` against `metrics.schema.json`, `grader-results.schema.json`, and `graders.d.ts`) and authoring skill starter templates, validates every track's `exam.json` and `graders/handoff-qa.json` (including `taskIds` linkage for `open_rubric`/`hybrid` tasks), checks hygiene, neutrality, ESM grader imports, cleanup self-tests, clean `seed/` baseline execution, live grader return shapes, and anti-free-pass invariants, and when `--base <git-ref>` is supplied rejects any modified track that fails to strictly increment `trackVersion` before printing each track's version and canonical SHA-256 digest.
