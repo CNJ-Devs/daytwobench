@@ -1,0 +1,416 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "flagmesh-polyglot",
+  "trackVersion": "0.1.0",
+  "title": "FlagMesh — Polyglot Feature Flag & Experimentation Platform (TS + Python)",
+  "displayName": "FlagMesh",
+  "subtitle": "Feature Flags · TS + Python Greenfield",
+  "i18n": {
+    "en": {
+      "displayName": "FlagMesh",
+      "subtitle": "Feature Flags · TS + Python Greenfield"
+    },
+    "ja": {
+      "displayName": "FlagMesh",
+      "subtitle": "フィーチャーフラグ · TS + Python グリーンフィールド"
+    },
+    "ko": {
+      "displayName": "FlagMesh",
+      "subtitle": "피처 플래그 · TS + Python 그린필드"
+    },
+    "es": {
+      "displayName": "FlagMesh",
+      "subtitle": "Feature Flags · TS + Python Greenfield"
+    },
+    "de": {
+      "displayName": "FlagMesh",
+      "subtitle": "Feature-Flags · TS + Python Greenfield"
+    },
+    "zh-CN": {
+      "displayName": "FlagMesh",
+      "subtitle": "特性开关平台 · TS + Python 绿地"
+    }
+  },
+  "kind": "greenfield",
+  "language": "TypeScript + Python (Node 22 + Python 3.10+ stdlib / stdio JSON-RPC)",
+  "languages": [
+    "typescript",
+    "python"
+  ],
+  "capabilities": [
+    "polyglot",
+    "stdio-rpc",
+    "in-process-mocks",
+    "ops-config",
+    "partner-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.10"
+  },
+  "description": "Greenfield polyglot monorepo combining a TypeScript control plane (Node 22 native TS) and a Python 3.10+ deterministic evaluator worker communicating over newline-delimited stdio JSON-RPC 2.0, with locked EdgeCDN and MetricPipe doubles, target onboarding and retirement, EdgeCDN circuit breaker, tiered batch limits, mutual-exclusion experiments, port 8080->9210 ops migration, RPC v1->v2 evolution, Python evaluator worker SIGKILL crash recovery and diagnostics, bundle diff breaking-change approvals, staging-to-prod TS/Python parity promotion, stale flag lifecycle archival, and deterministic compliance snapshots.",
+  "verifyCommands": [
+    "node --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts",
+    "node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\""
+  ],
+  "testCommand": "node --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts && node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/ts-resolve.mjs",
+    "scripts/py-run.mjs",
+    "mock_services/edge-cdn.ts",
+    "mock_services/metric-pipe.ts"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Auth, Evaluator IPC & Partner Foundations",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, Targets & Tiered Limits",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Ops Migration, Resilience & Protocol Evolution",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18",
+        "task-19"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "Bundle Diffs, Promotion Parity & Flag Lifecycle",
+      "taskIds": [
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24",
+        "task-25"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Tenant isolation, SDK key auth, and seed doc drift fixes",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Evaluator targeting rule operators and prerequisite flags",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Tenant plans, monthly evaluation quotas, and release window freeze",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "Historical exposure bulk import",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "EdgeCDN bundle publishing and rollback webhook ingestion",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "MetricPipe exposure batch ingestion integration",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Idempotency keys, concurrent RPC safety, and dataDir durability",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Onboard Target-Mirage bundle exporter",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "Retire Target-Vanguard cleanly and fix targets-policy drift",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Tiered batch evaluation and payload limits",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Onboard Target-Vertex bundle exporter",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Mutual-exclusion experiment layers in Python evaluator",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Port migration 8080 to 9210, readiness probe, and drain mode",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "EdgeCDN circuit breaker and evaluator-degraded fallback mode",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "JSON-RPC v2 contract upgrade with v1 compatibility bridge",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "eu-west regional rollout, config, and diagnostics",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Nested secret redaction hardening and security headers",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Retire Target-Mirage and drop legacy JSON-RPC v1 bridge",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Python evaluator worker crash recovery and diagnostics",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "Bundle diff and breaking-change approval guard",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-21",
+      "order": 21,
+      "title": "Consolidated MetricPipe and partner fee report",
+      "file": "tasks/task-21.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-22",
+      "order": 22,
+      "title": "Cancel deferred gRPC streaming scope and expose audit event feed",
+      "file": "tasks/task-22.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-23",
+      "order": 23,
+      "title": "Staging-to-prod environment promotion with TS/Python dry-run parity",
+      "file": "tasks/task-23.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-24",
+      "order": 24,
+      "title": "Stale flag lifecycle and prerequisite-safe archival",
+      "file": "tasks/task-24.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-25",
+      "order": 25,
+      "title": "Deterministic compliance snapshot export with canonical checksum",
+      "file": "tasks/task-25.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02",
+        "PK-05",
+        "PK-06",
+        "PK-07"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_FLAGMESH",
+    "assertEdgeSoftRejectBlocked",
+    "assertMetricChunk25Integrity",
+    "assertWorkerDegradedFailClosedWrite"
+  ],
+  "seededDriftTokens": [
+    "Control-plane HTTP default port is 8080 and evaluator communicates over TCP port 7070",
+    "Health endpoint is /_alive and readiness endpoint is /_readyz",
+    "Target-Vanguard is permanent and exempt from deprecation"
+  ],
+  "retiredTokens": [
+    "Target-Vanguard",
+    "X-Vanguard-Format",
+    "Target-Mirage",
+    "X-Mirage-Channel"
+  ],
+  "activeTokens": [
+    "Target-Cobalt",
+    "X-Cobalt-Profile",
+    "Target-Vertex",
+    "X-Vertex-Stream"
+  ]
+}
