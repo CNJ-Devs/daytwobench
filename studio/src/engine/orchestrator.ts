@@ -1,0 +1,767 @@
+import { DiagnosticError } from '../core/diagnostics.js';
+import { defaultHarness } from '../core/harness-contract.js';
+import { retryAutoGrade, retryTargets, withRunOwner, type RetryOptions } from './detached.js';
+import { initialChecks, isActiveStep, requireRunSequence } from '../core/run-progress.js';
+import { foregroundOwner } from '../core/ownership-lock.js';
+import { hasWorker } from '../core/worker-channel.js';
+import { engineIdentity } from '../core/release-info.js';
+import { archiveVerdict, loadDataRegistry, rememberExecution } from '../core/provenance.js';
+import { armTokens } from '../core/run-cost.js';
+import { runModel } from '../core/models.js';
+import { assertSet, catalogPins, checkPinned, checkReviewedCatalog, checkRevisions, hasKnowledge, reviewCatalog, reviewedTrackDigest } from './compat-check.js';
+import { captureCorrections, recordCorrection } from './branch-decision.js';
+import { checkpointCli } from '../forge/runtime.js';
+import { checkpoint, pendingArm, pendingRun, pendingTask, restorePoint, resumePoint, type ResumePoint } from './checkpoint.js';
+import { poWarnings } from '../core/compatibility.js';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { canEvaluate, recordHorizon } from '../grader/horizon.js';
+import path from 'node:path';
+import { WorkflowStore, snapshotWorkflow, isWorkflowAdapter } from '../adapters/declarative.js';
+import { catalogTracks, resolveCatalogTrack, withSetWrite } from '../core/catalog.js';
+import { ADAPTER_LIST, checkWorkflowTools, getAdapter, requireReadyAdapters, runAdapter } from '../adapters/registry.js';
+import { prepareRunRuntime, resolveModels, runModelRunner } from '../core/model-runner.js';
+import { ProfileStore } from '../core/profiles.js';
+import { assertHarness, identifyRuntime, registeredHarness } from '../core/harness-runtime.js';
+import { saveHarness } from '../core/harness-registry.js';
+import { agentTransport } from '../core/transport.js';
+import { ToolStore } from '../core/tools.js';
+import { captureProtectedPaths } from '../core/protected-paths.js';
+import { requireValid, type Pack } from '../core/packs.js';
+import { sealIsolatedCodexHome, unchangedByRedaction } from '../core/codex-home.js';
+import { analyzeRepoDocsAndAnchors, commitAllChanges, extractCommitMessage, gitHead, gitRaw, initRepoFromSeed } from '../core/git.js';
+import { hashBuffer, seedDigest } from '../core/hash.js';
+import { requireSameTrack, sameTrack } from '../core/track-identity.js';
+import { catalogMounts } from '../core/workspace.js';
+import { resolveTracksRoot } from '../core/tracks.js';
+import { forgeIntegrity, provisionForge, withForge } from '../forge/runtime.js';
+import { verificationOwner } from '../grader/docker-offline.js';
+import { deliverTask, startTask } from '../forge/delivery.js';
+import { checkedDirectory } from '../core/safe-files.js';
+import { RunStore } from '../core/store.js';
+import { RunConfigSchema, type ArmId, type ArmRunState, type RunInput, type RunState } from '../core/types.js';
+import { captureAssessment, loadExamManifest, runExamGate } from '../gate/exam-gate.js';
+import { gradeRun, gradingPlan, type GradeRequest } from '../grader/runner.js';
+import { effectivePolicy, runStage, withArmSlots, type RuntimeDependencies, type Suspend } from './task-runtime.js';
+
+type ExecutionOptions = Pick<RetryOptions, 'autoGrade' | 'skipHandoffQa' | 'skipRework'>;
+
+function captureRunInputs(dir: string, studioRoot: string) {
+  const seed: Pack = new Map();
+  return { ...captureAssessment(dir, seed, studioRoot), seed };
+}
+
+interface RunSource extends ReturnType<typeof captureRunInputs> {
+  corrections?: ReturnType<typeof captureCorrections>;
+  state: RunState;
+}
+interface RetryPlan extends RunSource {
+  required: ArmId[];
+  autoGrade: boolean;
+  runQa: boolean;
+  targetArms: ArmId[];
+  points: Map<ArmId, ResumePoint | null>;
+}
+
+export class BenchOrchestrator {
+  public readonly studioRoot: string;
+  public readonly workflows: WorkflowStore;
+  public readonly tracksRoot: string;
+  public readonly store: RunStore;
+  private armControllers = new Map<string, Map<string, AbortController>>();
+  private abortControllers = new Map<string, { controller: AbortController; state?: RunState }>();
+
+  public readonly registryFile?: string;
+
+  // Undefined inherits workspace defaults. Null is an explicitly resolved empty mount.
+  constructor(studioRoot: string, tracksDir?: string | null, private readonly dependencies: RuntimeDependencies = {},
+    workflowsDir?: string | null, store?: RunStore, registryFile: string | null | undefined = catalogMounts().registryFile) {
+    this.registryFile = registryFile ?? undefined;
+    if (registryFile) loadDataRegistry(registryFile);
+    this.studioRoot = studioRoot;
+    new ToolStore(studioRoot).registerPrivatePaths();
+    this.workflows = new WorkflowStore(studioRoot, workflowsDir);
+    this.tracksRoot = resolveTracksRoot(studioRoot, tracksDir);
+    this.store = store ?? new RunStore(path.join(studioRoot, 'runs'));
+  }
+
+  public listTracks() { return catalogTracks(this.studioRoot, this.tracksRoot); }
+  public trackDir(id: string) { return resolveCatalogTrack(this.studioRoot, this.tracksRoot, id); }
+  public adapters() { return [...ADAPTER_LIST, ...this.workflows.list()]; }
+  private armAdapter(state: RunState, id: ArmId) { return runAdapter(id, this.store.runDir(state.runId), state.workflowPins); }
+
+  public async checkPinnedTools(state: RunState, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    await checkWorkflowTools(this.studioRoot, state.config.arms.map(id => this.armAdapter(state, id)), state.isolationMode, true, signal);
+  }
+
+  public async checkLaunchTools(input: RunInput, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const config = RunConfigSchema.parse(input);
+    if (input.expectedRevisions) checkReviewedCatalog(this, input, reviewCatalog(this));
+    const extensions = this.workflows.list();
+    await checkWorkflowTools(this.studioRoot, config.arms.map(id => getAdapter(id, extensions)), config.isolationMode, true, signal);
+  }
+
+  private prepareRun(input: RunInput) {
+    const config = RunConfigSchema.parse(input);
+    const profile = new ProfileStore(this.studioRoot).get(config.profileId);
+    if (input.taskTimeoutSec === undefined) config.taskTimeoutSec = profile.loopPolicy.taskTimeoutSec ?? 0;
+    const { maxOuterTurns, idleStallMinutes } = effectivePolicy(config, profile);
+    Object.assign(config, { maxOuterTurns, idleStallMinutes });
+    const extensions = this.workflows.list();
+    const adapters = requireReadyAdapters(this.studioRoot, config.arms,
+      id => getAdapter(id, extensions), config.isolationMode);
+    const harness = registeredHarness(this.studioRoot, config.harness);
+    assertHarness(harness, config.isolationMode);
+    const trackDir = this.trackDir(config.trackId);
+    const trackDigest = reviewedTrackDigest(trackDir, input.expectedTrackDigest);
+    const manifest = loadExamManifest(trackDir, config.trackId);
+    assertSet(this.studioRoot, config, trackDir, manifest, adapters);
+    const models = resolveModels(this.studioRoot, profile, config, harness, input.reasoningEffort);
+    const seedIdentity = seedDigest(path.join(trackDir, manifest.seedDir));
+    return { config, profile, adapters, trackDir, manifest, models, trackDigest, seedIdentity, harness };
+  }
+
+  public async planRun(input: RunInput) {
+    await this.checkLaunchTools(input);
+    const { config, profile, trackDir, manifest, trackDigest, seedIdentity } = this.prepareRun(input);
+    if (input.expectedRevisions) checkRevisions(input, { ...catalogPins(reviewCatalog(this), config), profile, seedIdentity });
+    const gate = await runExamGate(trackDir, {
+      studioRoot: this.studioRoot, expectedTrackId: config.trackId, skipLlmGate: true, staticOnly: true,
+    });
+    const identity = { trackId: manifest.trackId, trackVersion: manifest.trackVersion, trackDigest };
+    if (gate.status === 'PASS') requireSameTrack(identity, gate);
+    return {
+      ...identity, ready: gate.status === 'PASS', started: false,
+      config: { ...config, autoGrade: input.autoGrade !== false, ...effectivePolicy(config, profile) },
+      warnings: poWarnings({ ...manifest, hasKnowledge: hasKnowledge(trackDir, manifest) }, config.oracleEnabled, config.autoApproveEscalations),
+      tasksPerArm: manifest.tasks.length, taskCount: config.arms.length * manifest.tasks.length,
+      gate: { status: gate.status, staticOnly: true, checks: gate.checks.map(({ id, status }) => ({ id, status })) },
+    };
+  }
+
+  public createRun(input: RunInput, launchReceipt?: RunState['launchReceipt']) {
+    return this.createRuns([input], { launchReceipt }, ([state]) => state);
+  }
+
+  // Prepare all snapshots before publishing any state. The synchronous commit
+  // writes the suite receipt last. Never withdraw a published or replaced directory.
+  public createRuns<T>(inputs: RunInput[], metadata: Pick<RunState, 'launchReceipt' | 'suiteId'>,
+    commit: (states: RunState[]) => T): T {
+    return withSetWrite(this.studioRoot, () => this.publishRuns(inputs, metadata, commit));
+  }
+
+  private publishRuns<T>(inputs: RunInput[], metadata: Pick<RunState, 'launchReceipt' | 'suiteId'>,
+    commit: (states: RunState[]) => T): T {
+    const drafts = new Map<string, fs.Stats>();
+    try {
+      const states = inputs.map(input => {
+        const prepared = this.prepareRun(input);
+        const created = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const runId = `${prepared.config.trackId}-${created}-${crypto.randomBytes(3).toString('hex')}`;
+        const { config, manifest, harness, profile } = prepared;
+        const ids = [runId, config.trackId, manifest.trackVersion, ...config.arms, harness.id, config.profileId,
+          config.model, config.judgeModel, profile.owner.model, profile.router.model, config.cohortId];
+        requireValid(ids.every(id => id === undefined || unchangedByRedaction(id)),
+          'A run identifier conflicts with a local credential. Choose another identifier.');
+        const dir = this.store.runDir(runId);
+        fs.mkdirSync(dir, { mode: 0o700 });
+        drafts.set(runId, fs.lstatSync(dir));
+        const state = this.initialState(runId, dir, prepared);
+        checkRevisions(input, state);
+        return { ...state, autoGrade: input.autoGrade ?? true, ...metadata };
+      });
+      for (const state of states) this.store.saveState(state);
+      return commit(states);
+    } catch (error) {
+      for (const [id, original] of drafts) {
+        const dir = this.store.runDir(id);
+        const current = fs.lstatSync(dir, { throwIfNoEntry: false });
+        const marker = metadata.suiteId ? this.store.suitePath(metadata.suiteId) : this.store.statePath(id);
+        if (!current || current.ino !== original.ino || current.dev !== original.dev ||
+            fs.lstatSync(marker, { throwIfNoEntry: false })) continue;
+        if (fs.readdirSync(dir).every(file => ['models', 'workflows', 'harness.json', 'state.json'].includes(file))) {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+      throw error;
+    }
+  }
+
+  private initialState(runId: string, runDir: string, prepared: ReturnType<BenchOrchestrator['prepareRun']>): RunState {
+    const { config, profile, adapters, manifest, models, trackDigest, harness } = prepared;
+    const workflowPins: Record<string, string> = {};
+    const arms: Record<string, ArmRunState> = {};
+    for (const adapter of adapters) {
+      const armId = adapter.id;
+      if (isWorkflowAdapter(adapter)) workflowPins[armId] = snapshotWorkflow(adapter, runDir);
+      const repoDir = path.join(runDir, 'arms', armId, 'repo');
+      arms[armId] = pendingArm(armId, adapter, repoDir, manifest.tasks.map(pendingTask));
+    }
+
+    const state: RunState = {
+      runId, ...pendingRun(runDir, manifest), execution: engineIdentity(),
+      customModels: models.customModels,
+      trackDigest, seedIdentity: prepared.seedIdentity, workflowPins, modelPins: models.save(runDir), ...saveHarness(runDir, harness),
+      optionalChecks: initialChecks(config),
+      config,
+      profile,
+      isolationMode: config.isolationMode,
+      agentTransport: config.isolationMode === 'docker' || harness.id !== defaultHarness
+        ? 'exec' : this.dependencies.transport ?? agentTransport(this.studioRoot),
+      gateStatus: config.skipGate ? 'SKIPPED' : null,
+      arms,
+    };
+
+    state.releaseId = state.execution!.releaseId;
+    const costs = Object.entries(state.modelPins).flatMap(([id]) => {
+      const price = runModel(runDir, state, id).pricing;
+      return price ? [[id, price] as const] : [];
+    });
+    if (costs.length) state.pricing = Object.fromEntries(costs);
+    return state;
+  }
+
+  private evaluate(runId: string, abortSignal: AbortSignal, options: GradeRequest, automatic = false,
+    corrections?: RunSource['corrections']) {
+    return gradeRun({
+      ...options, runId, abortSignal, corrections, store: this.store, dependencies: this.dependencies,
+      studioRoot: this.studioRoot, tracksRoot: this.tracksRoot, registryFile: this.registryFile,
+    }, automatic);
+  }
+
+  public async grade(runId: string, options: GradeRequest = {}, client?: AbortSignal) {
+    client?.throwIfAborted();
+    if (this.isActive(runId)) throw new Error('This run is already active.');
+    const controller = new AbortController();
+    this.abortControllers.set(runId, { controller });
+    try {
+      const signal = client ? AbortSignal.any([client, controller.signal]) : controller.signal;
+      return await this.evaluate(runId, signal, options);
+    } finally { this.abortControllers.delete(runId); }
+  }
+
+  public hasActiveRuns() { return this.abortControllers.size > 0; }
+
+  public isToolInUse(toolId: string) {
+    const inUse = (store: RunStore) => store.runIds().some(runId => {
+      const dir = store.runDir(runId);
+      if (!foregroundOwner(dir) && !(store === this.store && (this.isActive(runId) || hasWorker(store, runId)))) return false;
+      const state = store.loadState(runId);
+      return !!state && Object.keys(state.workflowPins ?? {}).some(id => {
+        const adapter = runAdapter(id, dir, state.workflowPins);
+        return isWorkflowAdapter(adapter) && adapter.workflow.runtime?.tools?.some(t => t.id === toolId);
+      });
+    });
+    const replays = checkedDirectory(path.join(this.studioRoot, 'debug-replays'));
+    return inUse(this.store) || !!replays && inUse(new RunStore(replays));
+  }
+
+  public isActive(runId: string) {
+    return this.abortControllers.has(runId);
+  }
+
+  public cancelArm(runId: string, armId: string) {
+    const controller = this.armControllers.get(runId)?.get(armId);
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new Error('Stopped by operator.'));
+    return true;
+  }
+
+  public cancelRun(runId: string): boolean {
+    const active = this.abortControllers.get(runId);
+    if (!active) return false;
+    active.controller.abort();
+    // A manual grade restores the previous verdict or publishes cancellation after its turn drains.
+    if (!active.state) return true;
+    const st = this.store.loadState(runId);
+    if (st) {
+      active.state.status = st.status = 'cancelled';
+      active.state.finishedAt = st.finishedAt = new Date().toISOString();
+      this.store.publishRunStatus(st);
+    }
+    return true;
+  }
+
+  private loadRunSource(runId: string): RunSource {
+    const state = this.store.loadState(runId);
+    if (!state) throw new Error(`Run not found: ${runId}`);
+    const trackDir = this.trackDir(state.trackId);
+    const source = captureRunInputs(trackDir, this.studioRoot);
+    if (!sameTrack(state, { ...source.manifest, trackDigest: source.trackDigest }) ||
+        state.seedIdentity && state.seedIdentity !== seedDigest(source.seed)) {
+      throw new DiagnosticError('error.changedTrack');
+    }
+    requireRunSequence(state, source.manifest);
+    return { state, ...source };
+  }
+
+  private prepareRetry(runId: string, opts: RetryOptions): RetryPlan {
+    if (this.isActive(runId)) throw new Error(`Run ${runId} is still active; cancel it before retrying.`);
+    const source = this.loadRunSource(runId);
+    const { state, manifest } = source;
+    const targetArms = retryTargets(this.store, state, opts);
+    const autoGrade = retryAutoGrade(this, state, opts.autoGrade);
+    // The reset removes integrity failures only for the arms being retried.
+    const retained = state.integrityFailures?.filter(reason => !targetArms.some(id => reason.startsWith(id + '/')));
+    const projected: RunState = { ...state, status: 'running', integrityFailures: retained, arms: { ...state.arms } };
+    for (const id of targetArms) projected.arms[id] = { ...state.arms[id], status: 'completed' };
+    const plan = autoGrade && canEvaluate(projected) ? gradingPlan({
+      skipRework: opts.skipRework, skipHandoffQa: opts.skipHandoffQa,
+    }, projected) : undefined;
+    const required = plan?.runRework && targetArms.length ? state.config.arms : targetArms;
+    checkPinned(this, state, manifest, required);
+    if (opts.fromCheckpoint && opts.full) throw new Error('Choose a checkpoint or full retry.');
+    const points = new Map(targetArms.map(id => [id, resumePoint(state.arms[id], opts)]));
+    const count = state.branchedFrom && points.get(state.branchedFrom.armId)?.count;
+    const corrections = captureCorrections(this.store, state, plan?.runRework ? 0 : count);
+    return { ...source, corrections, targetArms, points, required, autoGrade, runQa: !!plan?.runQa };
+  }
+
+  public async checkRetryTools(runId: string, opts: RetryOptions = {}, signal?: AbortSignal) {
+    await this.preflightRetry(runId, opts, signal);
+  }
+
+  public async preflightRetry(runId: string, opts: RetryOptions = {}, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const plan = this.prepareRetry(runId, opts);
+    await this.verifyRetryTools(plan, signal);
+    return { autoGrade: plan.autoGrade, runQa: plan.runQa };
+  }
+
+  private async verifyRetryTools({ state, required }: RetryPlan, signal?: AbortSignal) {
+    await checkWorkflowTools(this.studioRoot, required.map(id => this.armAdapter(state, id)), state.isolationMode, true, signal);
+    requireReadyAdapters(this.studioRoot, required, id => this.armAdapter(state, id), state.isolationMode);
+  }
+
+  public retryRun(runId: string, opts: RetryOptions = {}, signal?: AbortSignal): Promise<RunState> {
+    return withRunOwner(this.store, runId, 'run', async () => {
+      const retry = this.prepareRetry(runId, opts);
+      if (!retry.targetArms.length) return retry.state;
+      return this.execute(retry, { ...opts, autoGrade: retry.autoGrade }, signal);
+    }, signal);
+  }
+
+  public executeRun(runId: string, opts: ExecutionOptions = {}, signal?: AbortSignal): Promise<RunState> {
+    return withRunOwner(this.store, runId, 'run', async () => {
+      const source = this.loadRunSource(runId);
+      const { state, manifest } = source;
+      if (this.isActive(runId) || state.status !== 'created') throw new Error('Only a new run can be started.');
+      checkPinned(this, state, manifest, state.config.arms);
+      requireReadyAdapters(this.studioRoot, state.config.arms, id => this.armAdapter(state, id), state.isolationMode);
+      const corrections = captureCorrections(this.store, state);
+      if (opts.autoGrade !== undefined && opts.autoGrade !== state.autoGrade) {
+        state.autoGrade = opts.autoGrade;
+        this.store.saveState(state);
+      }
+      return this.execute({ ...source, corrections }, opts, signal);
+    }, signal);
+  }
+
+  private async openRuntime(state: RunState, runDir: string, gate = false, judge?: string) {
+    // Use a private home so personal hooks and sessions stay outside the run.
+    await identifyRuntime(state, runDir, !!this.dependencies.turnRunner);
+    prepareRunRuntime(state, runDir, { stage: true, gate, judge });
+  }
+
+  private resetArms({ state, targetArms, points }: RetryPlan, runDir: string) {
+    rememberExecution(state, engineIdentity());
+    state.releaseId = state.execution!.releaseId;
+    const reset: (() => void)[] = [];
+    for (const armId of targetArms) {
+      const arm = state.arms[armId];
+      const armDir = path.join(runDir, 'arms', armId);
+      checkedDirectory(armDir);
+      const point = points.get(armId);
+      if (point && !checkpointCli(arm, point.count, 'prepare')) throw new Error('Forge CLI checkpoint verification failed.');
+      reset.push(() => point ? restorePoint(arm, point) : fs.rmSync(armDir, { recursive: true, force: true }));
+      (state.resumedFrom ??= []).push({
+        armId, taskId: point?.taskId, postCommit: point?.postCommit, timestamp: new Date().toISOString(), full: !point,
+      });
+      // Rebuild the suffix from its inputs. Never carry a previous attempt's result into a retry.
+      const tasks = arm.tasks.map((task, index) => point && index < point.count ? task : pendingTask(task));
+      const next = pendingArm(armId, arm, arm.repoDir, tasks, point ? arm : undefined);
+      if (point) next.startedAt = arm.startedAt;
+      state.arms[armId] = next;
+      state.integrityFailures = state.integrityFailures?.filter(reason => !reason.startsWith(armId + '/'));
+    }
+    state.finishedAt = null;
+    state.hasVerdict = false;
+    delete state.verdictSha256;
+    state.optionalChecks = initialChecks(state.config);
+    state.status = 'running';
+    state.error = null;
+    // Invalidate the previous delivery before removing any history or receipts.
+    this.store.saveState(state);
+    archiveVerdict(runDir);
+    for (const apply of reset) apply();
+  }
+
+  private async launchGate({ state, trackDir }: RunSource, runDir: string, abortSignal: AbortSignal) {
+    if (state.config.skipGate) {
+      state.gateStatus = 'SKIPPED';
+      return;
+    }
+    // A branch has already cleared the full gate for this digest. Repeat only the static checks.
+    const branch = state.branchedFrom && state.gateStatus === 'PASS';
+    if (!branch) {
+      state.status = 'gating';
+      this.store.publishRunStatus(state);
+    }
+    const outputPath = path.join(runDir, 'gate-report.json');
+    const gate = await runExamGate(trackDir, branch ? { studioRoot: this.studioRoot, outputPath, staticOnly: true, skipLlmGate: true, abortSignal } : {
+      studioRoot: this.studioRoot,
+      outputPath, abortSignal, codexHome: state.codexHomeDir, model: state.profile.owner.model,
+      reasoningEffort: state.profile.owner.reasoningEffort, runner: runModelRunner(state, runDir, this.dependencies.turnRunner),
+    });
+    if (gate.status === 'PASS') requireSameTrack(state, gate);
+    state.gateStatus = gate.status;
+    this.store.emitEvent(state.runId, 'gate.done', gate);
+    if (gate.status === 'BLOCKED') {
+      if (branch) throw new Error('The current static gate rejected the branch.');
+      const reasons = gate.findings.filter(f => f.severity === 'block').map(f => f.message);
+      state.status = 'failed';
+      state.error = 'Pre-Launch Gate BLOCKED: ' + reasons.join('; ');
+    }
+  }
+
+  private async execute(source: RunSource | RetryPlan, opts: ExecutionOptions, workerSignal?: AbortSignal): Promise<RunState> {
+    const { state } = source;
+    const { runId } = state;
+    const runDir = this.store.runDir(runId);
+    const retry = 'points' in source;
+    const controller = new AbortController();
+    const signal = workerSignal ? AbortSignal.any([workerSignal, controller.signal]) : controller.signal;
+    // A retry must be observable and cancellable even during the first asynchronous tool probe.
+    this.abortControllers.set(runId, { controller, state });
+    if (retry) {
+      try {
+        await this.verifyRetryTools(source, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        this.abortControllers.delete(runId);
+        if (signal.aborted) return this.store.loadState(runId) ?? state;
+        throw error;
+      }
+    }
+    try {
+      const gate = !retry && !state.config.skipGate && !(state.branchedFrom && state.gateStatus === 'PASS');
+      const qa = retry ? source.runQa : state.autoGrade !== false && !opts.skipHandoffQa && state.config.handoffQaEnabled;
+      await this.openRuntime(state, runDir, gate, qa && source.manifest.graders.handoffQaFile ? state.config.judgeModel : undefined);
+      // A cancellation during asynchronous setup must not erase the previous attempt.
+      if (retry) {
+        if (signal.aborted) return this.store.loadState(runId) ?? state;
+        this.resetArms(source, runDir);
+      } else {
+        state.startedAt = new Date().toISOString();
+        if (state.config.skipGate || !signal.aborted) await this.launchGate(source, runDir, signal);
+        if (signal.aborted || state.gateStatus === 'BLOCKED') {
+          if (signal.aborted) state.status = 'cancelled';
+          state.finishedAt = new Date().toISOString();
+          this.store.saveState(state);
+          return state;
+        }
+      }
+
+      state.status = 'running';
+      this.store.publishRunStatus(state, retry ? { retryingArms: source.targetArms } : undefined);
+      const ids = retry ? source.targetArms : state.config.arms;
+      return await this.runArms(source, ids, signal, opts);
+    } catch (error) {
+      const latest = this.store.loadState(runId);
+      if (latest && ['cancelled', 'failed'].includes(latest.status) &&
+          (!retry || latest.finishedAt !== state.finishedAt)) return latest;
+      state.status = signal.aborted ? 'cancelled' : 'failed';
+      state.error = error instanceof Error ? error.message : retry ? 'Retry failed.' : String(error);
+      state.finishedAt = new Date().toISOString();
+      this.store.publishRunStatus(state, { error: state.error });
+      return state;
+    } finally {
+      this.abortControllers.delete(runId);
+      sealIsolatedCodexHome(state.codexHomeDir);
+    }
+  }
+
+  private async runArms(source: RunSource, ids: ArmId[], signal: AbortSignal, opts: ExecutionOptions) {
+    const { state } = source;
+    const controllers = new Map(ids.map(id => [id, new AbortController()]));
+    this.armControllers.set(state.runId, controllers);
+    const stop = (id: string) => {
+      const arm = state.arms[id];
+      arm.exitReason = 'stopped_by_operator';
+      this.interruptArm(arm, 'failed', 'Stopped by operator.');
+      recordHorizon(arm);
+      this.store.publishArmStatus(state, arm, { exitReason: arm.exitReason });
+    };
+    for (const [id, controller] of controllers) {
+      controller.signal.addEventListener('abort', () => {
+        if (state.arms[id].status === 'pending') stop(id);
+      }, { once: true });
+    }
+    try {
+      await withArmSlots(ids, state.config.concurrency, signal, async (id, suspend) => {
+        const local = controllers.get(id)!.signal;
+        // Queued arms settle in the abort listener. Only an in-flight task needs to drain here.
+        if (!local.aborted) {
+          await this.runSingleArm(source, id, suspend, AbortSignal.any([signal, local]));
+          if (local.aborted && !signal.aborted && state.arms[id].status !== 'completed') stop(id);
+        }
+        controllers.delete(id);
+      });
+    } finally {
+      this.armControllers.delete(state.runId);
+    }
+    const arms = Object.values(state.arms);
+    if (!signal.aborted) {
+      for (const arm of arms) recordHorizon(arm);
+      this.store.saveState(state);
+    }
+    if (!signal.aborted && (state.integrityFailures?.length ||
+        ((opts.autoGrade ?? state.autoGrade ?? true) && canEvaluate(state)))) {
+      const { skipHandoffQa, skipRework } = opts;
+      await this.evaluate(state.runId, signal, { skipHandoffQa, skipRework }, true, source.corrections);
+      return this.store.loadState(state.runId) ?? state;
+    }
+    state.status = signal.aborted ? 'cancelled' : arms.every(a => a.status === 'completed') ? 'completed' : 'failed';
+    state.error = arms.filter(a => a.status === 'failed').map(a => `${a.armId}: ${a.error}`).join(' | ') || null;
+    state.finishedAt = new Date().toISOString();
+    this.store.publishRunStatus(state);
+    return state;
+  }
+
+  public async replayOne(state: RunState, taskId: string, signal: AbortSignal, prepare?: () => Promise<void>) {
+    const dir = this.trackDir(state.trackId);
+    const source = captureRunInputs(dir, this.studioRoot);
+    const { manifest, trackDigest } = source;
+    const task = manifest.tasks.find(t => t.id === taskId);
+    if (!task || !state.runId || this.store.runsRoot !== path.join(this.studioRoot, 'debug-replays') ||
+        state.config.arms.length !== 1 || !sameTrack(state, { ...manifest, trackDigest }) ||
+        state.seedIdentity && state.seedIdentity !== seedDigest(source.seed)) throw new Error('Invalid isolated replay.');
+    const corrections = captureCorrections(this.store, state);
+    this.store.saveState(state);
+    return withRunOwner(this.store, state.runId, 'run', async () => {
+      const id = state.config.arms[0];
+      try {
+        signal.throwIfAborted();
+        state.status = 'running';
+        state.startedAt = new Date().toISOString();
+        this.store.saveState(state);
+        await prepare?.();
+        signal.throwIfAborted();
+        await this.openRuntime(state, this.store.runDir(state.runId));
+        await this.runSingleArm({ ...source, state, corrections, manifest: { ...manifest, tasks: [task] } }, id, async wait => wait(), signal);
+        const arm = state.arms[id];
+        state.status = signal.aborted ? 'cancelled' : arm.status === 'completed' ? 'completed' : 'failed';
+        state.finishedAt = new Date().toISOString();
+        state.error = arm.error;
+        this.store.saveState(state);
+        return state;
+      } catch (error) {
+        state.status = signal.aborted ? 'cancelled' : 'failed';
+        state.finishedAt = new Date().toISOString();
+        state.error = signal.aborted ? 'Cancelled.' : 'Isolated replay failed.';
+        this.store.saveState(state);
+        throw error;
+      } finally {
+        sealIsolatedCodexHome(state.codexHomeDir);
+      }
+    }, signal);
+  }
+
+  private interruptArm(arm: ArmRunState, status: 'failed' | 'cancelled', error: string) {
+    arm.status = status;
+    arm.error = error;
+    arm.finishedAt = new Date().toISOString();
+    // A local stop drains as cancelled before it becomes an early exit. Keep unrelated task failures intact.
+    const drained = arm.exitReason === 'stopped_by_operator' ? 'cancelled' : 'failed';
+    for (const step of [arm.onboarding, ...arm.tasks]) {
+      if (!isActiveStep(step) && step.status !== drained) continue;
+      step.status = status;
+      step.error = error;
+      delete step.pendingQuestion;
+      if ('finishedAt' in step) step.finishedAt = arm.finishedAt;
+    }
+  }
+
+  private async runSingleArm(
+    { state, manifest, seed, knowledge, ticket, corrections }: RunSource,
+    armId: ArmId,
+    suspend: Suspend,
+    abortSignal: AbortSignal,
+  ) {
+    const armState = state.arms[armId];
+    const runDir = this.store.runDir(state.runId);
+    const armDir = path.join(runDir, 'arms', armId);
+    const promptsDir = path.join(armDir, 'prompts');
+    const rawDir = path.join(armDir, 'raw');
+    const lastDir = path.join(armDir, 'last');
+
+    try {
+      const adapter = this.armAdapter(state, armId);
+      requireReadyAdapters(this.studioRoot, [armId], () => adapter, state.isolationMode);
+      for (const dir of [promptsDir, rawDir, lastDir]) checkedDirectory(dir, true);
+      const ctx = { abortSignal, studioRoot: this.studioRoot, runDir, armDir, repoDir: armState.repoDir, isolationMode: state.isolationMode };
+      const runtime = { state, store: this.store, ctx, armId, manifest, knowledge, suspend, abortSignal, dependencies: this.dependencies };
+      if (armState.onboarding.status !== 'passed') {
+        armState.status = 'onboarding';
+        armState.startedAt = new Date().toISOString();
+        armState.onboarding.status = 'running';
+        this.store.publishArmStatus(state, armState);
+
+        const seedCommit = initRepoFromSeed(seed, armState.repoDir);
+        armState.seedCommit = seedCommit;
+        if (manifest.protectedPaths.length) armState.protectedBaseline = captureProtectedPaths(armState.repoDir, manifest.protectedPaths);
+        const beforeDocs = analyzeRepoDocsAndAnchors(armState.repoDir);
+
+        provisionForge(ctx);
+        const prov = withForge(ctx, await adapter.provision(ctx, manifest.protectedPaths));
+        armState.onboarding.provisioningMs = prov.provisioningMs;
+        armState.onboarding.binIntegrityBefore = [...prov.integrity, forgeIntegrity(ctx)];
+
+        const onboardingPrompt = adapter.buildOnboardingPrompt(ctx, manifest);
+        armState.onboarding.promptSha256 = hashBuffer(onboardingPrompt);
+        fs.writeFileSync(path.join(promptsDir, 'onboarding.txt'), onboardingPrompt, 'utf8');
+
+        const obRes = await runStage({ ...runtime, taskId: 'onboarding' }, {
+          addDirs: prov.addDirs, env: prov.env, toolBoundary: prov.toolBoundary, initialPrompt: onboardingPrompt,
+          ticketText: `Repository setup for ${manifest.title}`,
+          rawJsonlPath: path.join(rawDir, 'onboarding.jsonl'),
+          lastMessagePath: path.join(lastDir, 'onboarding.md'),
+        });
+
+        armState.onboarding.routerUsage = obRes.routerUsage;
+        armState.onboarding.usage = obRes.usage;
+        if (gitHead(armState.repoDir) !== seedCommit) throw new Error('Onboarding changed Git history.');
+        if (obRes.ok) {
+          const msg = extractCommitMessage(obRes.finalMessage, `chore(${armId}): stage1 onboarding`);
+          armState.onboarding.postCommit = commitAllChanges(armState.repoDir, msg, true, prov.mountedFiles);
+        } else {
+          armState.onboarding.postCommit = gitHead(armState.repoDir);
+        }
+        armState.onboarding.binIntegrityAfter = [...adapter.verifyIntegrity(ctx), forgeIntegrity(ctx)];
+        const afterDocs = analyzeRepoDocsAndAnchors(armState.repoDir);
+        const changes = gitRaw(armState.repoDir, ['diff', '--no-renames', '--no-ext-diff', '--diff-filter=AD',
+          '--name-status', '-z', seedCommit, armState.onboarding.postCommit, '--']).split('\0');
+        for (let i = 0; i < changes.length; i += 2) {
+          if (changes[i] === 'A') armState.onboarding.trackedFilesAdded++;
+          if (changes[i] === 'D') armState.onboarding.trackedFilesDeleted++;
+        }
+        armState.onboarding.activeMdDelta = afterDocs.activeMdLines - beforeDocs.activeMdLines;
+        armState.onboarding.metaOrSpecMdDelta = afterDocs.specOrArchiveMdLines - beforeDocs.specOrArchiveMdLines;
+        armState.onboarding.skillMdDelta = afterDocs.skillMdLines - beforeDocs.skillMdLines;
+
+        if (!obRes.ok) {
+          armState.onboarding.status = abortSignal.aborted ? 'cancelled' : 'failed';
+          armState.onboarding.error = obRes.errors[0] ?? `Onboarding exited with error (seed=${seedCommit.slice(0, 7)})`;
+          armState.status = armState.onboarding.status;
+          armState.error = armState.onboarding.error;
+          armState.finishedAt = new Date().toISOString();
+          this.store.publishArmStatus(state, armState, { error: armState.error });
+          return;
+        }
+
+        armState.onboarding.status = checkpoint(armDir, armState.onboarding);
+      }
+      armState.startedAt ??= new Date().toISOString();
+      armState.status = 'running';
+      this.store.publishArmStatus(state, armState);
+
+      // Each task opens a clean session on the preceding merge.
+      for (const task of manifest.tasks) {
+        if (abortSignal.aborted) break;
+        const rec = armState.tasks.find((t) => t.taskId === task.id)!;
+        if (rec.status === 'passed') continue;
+        if (state.config.maxTotalTokens && armTokens(armState) >= state.config.maxTotalTokens) {
+          armState.exitReason = 'budget_exceeded';
+          armState.error = 'The workflow token budget was reached.';
+          break;
+        }
+        const ticketText = ticket(task.file);
+        const started = startTask(ctx, task, ticketText);
+        rec.issueId = started.issueId;
+        const rt = withForge(ctx, adapter.getRuntimeEnv(ctx));
+        const correction = corrections?.get(task.id);
+        const prompt = adapter.buildTaskPrompt({ ...ctx, taskIssueId: started.issueId }, manifest, task, ticketText) + (correction?.supplement ?? '');
+        fs.writeFileSync(path.join(promptsDir, `${task.id}.txt`), prompt, 'utf8');
+
+        rec.status = 'running';
+        rec.attempt += 1;
+        rec.startedAt = new Date().toISOString();
+        rec.lastActivityAt = rec.startedAt;
+        rec.preCommit = started.baseSha;
+        rec.ticketSha256 = hashBuffer(ticketText);
+        rec.promptSha256 = hashBuffer(prompt);
+        rec.binIntegrityBefore = [...adapter.verifyIntegrity(ctx), forgeIntegrity(ctx)];
+        this.store.publishStepStatus(state, armId, rec, { attempt: rec.attempt });
+        if (correction) recordCorrection(this.store, state.runId, armId, task.id, correction);
+
+        const taskRes = await runStage({ ...runtime, taskId: task.id }, {
+          addDirs: rt.addDirs, env: rt.env, toolBoundary: rt.toolBoundary,
+          initialPrompt: prompt, ticketText: ticketText + (correction?.supplement ?? ''), branchDecision: correction,
+          rawJsonlPath: path.join(rawDir, `${task.id}.jsonl`),
+          lastMessagePath: path.join(lastDir, `${task.id}.md`),
+        });
+
+        rec.routerUsage = taskRes.routerUsage;
+        rec.threadId = taskRes.threadId;
+        let deliveryError: string | null = null;
+        if (taskRes.ok && !abortSignal.aborted) {
+          try {
+            const pr = await deliverTask({
+              ctx, task, started, message: taskRes.finalMessage, commands: manifest.verifyCommands,
+              timeoutSec: state.config.taskTimeoutSec, sandbox: state.isolationMode, signal: abortSignal,
+              owner: verificationOwner(state),
+            });
+            rec.prNumber = pr.number;
+            rec.headSha = pr.headSha ?? undefined;
+            rec.postCommit = pr.mergeCommitSha;
+            if (pr.state !== 'merged') {
+              deliveryError = pr.checks.some(c => !c.passed)
+                ? `PR #${pr.number} has failing checks.`
+                : `PR #${pr.number} cannot merge without a verified closing link for Issue #${started.issueId}.`;
+            }
+            this.store.emitEvent(state.runId, 'forge.updated', {
+              number: pr.number, state: pr.state, issueId: started.issueId, mergeCommitSha: pr.mergeCommitSha,
+            }, armId, task.id);
+          } catch (error) {
+            deliveryError = error instanceof Error ? error.message : 'Could not publish pull request.';
+          }
+        }
+        rec.finishedAt = new Date().toISOString();
+        rec.turns = taskRes.turns;
+        rec.oracleTurns = taskRes.oracleTurns;
+        rec.usage = taskRes.usage;
+        rec.oracleUsage = taskRes.oracleUsage;
+        rec.binIntegrityAfter = [...adapter.verifyIntegrity(ctx), forgeIntegrity(ctx)];
+        rec.commandCount = taskRes.commands.length;
+        rec.lastMessage = taskRes.finalMessage.slice(-1200);
+        if (taskRes.cancelled || abortSignal.aborted) rec.status = 'cancelled';
+        else if (taskRes.ok && !deliveryError) rec.status = checkpoint(armDir, rec);
+        else rec.status = 'failed';
+        rec.error = deliveryError ?? (taskRes.ok ? null : taskRes.errors[0] ?? (taskRes.timedOut ? 'Timed out' : 'Task did not complete.'));
+        this.store.publishStepStatus(state, armId, rec, {
+          elapsedMs: rec.elapsedMs, usage: rec.usage, oracleTurns: rec.oracleTurns, error: rec.error,
+        });
+        if (rec.status !== 'passed') {
+          armState.error = rec.error;
+          break;
+        }
+      }
+
+      const anyFailed = !!armState.exitReason || armState.tasks.some(t => t.status === 'failed' || t.status === 'cancelled');
+      armState.status = abortSignal.aborted ? 'cancelled' : anyFailed ? 'failed' : 'completed';
+      if (armState.status === 'completed') {
+        armState.finalHead = gitHead(armState.repoDir);
+        if (armState.finalHead !== armState.tasks.at(-1)?.postCommit) throw new Error('Final snapshot mismatch.');
+      }
+      armState.finishedAt = new Date().toISOString();
+      this.store.publishArmStatus(state, armState);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (abortSignal.aborted) this.interruptArm(armState, 'cancelled', 'Cancelled.');
+      else this.interruptArm(armState, 'failed', message);
+      this.store.publishArmStatus(state, armState, { error: armState.error });
+    }
+  }
+}

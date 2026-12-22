@@ -1,0 +1,62 @@
+{
+  "id": "fixture-cli",
+  "displayName": "Fixture CLI",
+  "paradigm": "Offline setup",
+  "description": "A synthetic package for offline integration tests.",
+  "color": "#CA553D",
+  "prompts": {
+    "onboarding": "Inspect the repository and read the project guide.",
+    "task": "Review the public ticket and follow the project guide.",
+    "rework": "Review the failed checks and update the project guide."
+  },
+  "assets": [
+    {
+      "source": "guide.md",
+      "mount": ".guides/cli.md"
+    }
+  ],
+  "pin": "dccc88cc522fbb99a024599722ace46ad182faa333ea3c8f01a61b3824ca89e8",
+  "runtime": {
+    "env": {
+      "DEMO_OFFLINE": "1"
+    },
+    "tools": [
+      {
+        "id": "setup-demo",
+        "kind": "bin-dir",
+        "prependPath": true,
+        "envVar": "DEMO_BIN",
+        "requiredFiles": [
+          "setup-demo"
+        ],
+        "description": "Bind the local directory containing the setup executable."
+      }
+    ],
+    "readinessChecks": [
+      {
+        "id": "version",
+        "tool": "setup-demo",
+        "command": "setup-demo",
+        "args": [
+          "--version"
+        ]
+      }
+    ],
+    "provisionCommands": [
+      {
+        "tool": "setup-demo",
+        "args": [
+          "init",
+          "project name",
+          "literal;$DEMO_OFFLINE"
+        ]
+      },
+      {
+        "tool": "setup-demo",
+        "args": [
+          "finish"
+        ]
+      }
+    ]
+  }
+}

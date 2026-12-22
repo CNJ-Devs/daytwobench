@@ -1,0 +1,127 @@
+@layer studio {
+  .profile-sheet[data-slot=sheet-content] {
+    --profile-pad: clamp(16px, 4vw, 26px);
+    width: min(100vw, 640px);
+    height: 100dvh;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+  }
+  .profile-sheet [data-slot=sheet-header] {
+    flex: none;
+    gap: 4px;
+    padding: 20px 56px 16px var(--profile-pad);
+    border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+  .profile-sheet [data-slot=sheet-description] code { color: var(--ink); margin-inline-start: 4px; }
+  .profile-sheet .profile-close { position: absolute; top: 16px; right: 16px; color: var(--secondary); }
+  .profile-sheet .profile-form {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .profile-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 24px;
+  }
+  .profile-section {
+    min-width: 0;
+    position: relative;
+    padding: 20px var(--profile-pad);
+    gap: 15px;
+  }
+  .profile-section + .profile-section::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--profile-pad) auto;
+    border-top: 1px solid var(--border);
+  }
+  .profile-section [data-slot=field-legend] {
+    float: left;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: -.015em;
+  }
+  .profile-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px;
+  }
+  .profile-policy { padding-block: 2px; }
+  .profile-sheet [data-slot=field] { min-width: 0; gap: 6px; }
+  .profile-sheet [data-slot=field-label], .profile-value strong {
+    font-size: 13px;
+    font-weight: 540;
+    color: var(--ink);
+  }
+  .profile-sheet [data-slot=field-description], .profile-sheet [data-slot=field-error] {
+    margin: 0;
+    line-height: 1.5;
+    font-size: 12.5px;
+  }
+  .profile-sheet textarea {
+    field-sizing: fixed;
+    resize: vertical;
+    min-height: 4.5em;
+    max-height: 60dvh;
+    line-height: 1.55;
+    font-size: 13.5px;
+  }
+  .profile-sheet :is(input, textarea) { color: var(--foreground); }
+  .profile-sheet :is(button, input, textarea, pre):focus-visible, .profile-confirm button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .profile-sheet .disclosure-title:focus-visible, .profile-sheet .profile-body:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -3px;
+  }
+  .profile-section .disclosure { border-top: 0; }
+  .profile-section .disclosure + .disclosure { margin-top: -12px; }
+  .profile-section .disclosure-title {
+    padding: 6px 0; min-height: 32px; font-size: 13px; font-weight: 520; border-radius: 5px;
+  }
+  .profile-section .disclosure-title:focus-visible { outline-offset: 1px; }
+  .profile-prompt {
+    font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere;
+    padding: 12px; color: var(--ink); background: var(--tint); border-radius: 7px;
+  }
+  .profile-value {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .profile-value p { color: var(--ink); line-height: 1.65; white-space: pre-wrap; }
+  .profile-value strong { color: var(--secondary); }
+  .profile-sheet [data-slot=sheet-footer] {
+    flex: none;
+    padding: 14px var(--profile-pad) max(14px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+  }
+  .profile-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .profile-delete { margin-right: auto; color: var(--danger); }
+  .profile-delete:hover { color: var(--danger); background: var(--danger-bg); }
+  .profile-confirm { overflow-wrap: anywhere; }
+  @media (max-width: 500px) {
+    .profile-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .profile-sheet :is([data-slot=input], textarea) { font-size: 16px; }
+    .profile-actions [data-slot=button] { padding-inline: 10px; }
+    .profile-actions .profile-delete { flex-basis: 100%; }
+  }
+  @media (max-height: 440px) {
+    .profile-sheet[data-slot=sheet-content] { overflow-y: auto; }
+    .profile-sheet .profile-form, .profile-body { flex: none; overflow: visible; }
+  }
+}

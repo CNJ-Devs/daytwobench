@@ -1,0 +1,51 @@
+{
+  "name": "daytwobench-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DayTwoBench Studio — Evaluating AI Coding Workflows Beyond Day One",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": { "daytwobench": "./daytwobench" },
+  "studioRuntimeFiles": [
+    "dist/runtime-files.json",
+    "dist/agent-cli.js", "dist/cli.js", "dist/run-worker.js", "dist/server/index.js",
+    "dist/engine/orchestrator.js", "dist/grader/worker.js", "dist/forge/forge-cli.mjs",
+    "dist/grader/site-client.mjs", "web/dist/index.html", "web/dist/appearance.js",
+    "web/dist/.vite/manifest.json",
+    "web/dist/daytwobench-mark-light.svg", "web/dist/daytwobench-mark-dark.svg"
+  ],
+  "scripts": {
+    "daytwobench": "node ./daytwobench",
+    "provenance:sync": "tsx scripts/provenance.ts sync",
+    "provenance:verify": "tsx scripts/provenance.ts verify",
+    "probe:models": "tsx scripts/probe-models.ts",
+    "probe:codex": "tsx scripts/probe-codex-isolation.ts",
+    "bench": "tsx src/cli.ts",
+    "dev:ui": "pnpm --dir web dev",
+    "build:server": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/copy-runtime.mjs",
+    "build:web": "pnpm --dir web build",
+    "build": "pnpm build:server && pnpm build:web",
+    "typecheck": "tsc -p tsconfig.check.json && tsc -p tsconfig.tests.json && pnpm --dir web exec tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke": "tsx scripts/smoke.ts",
+    "test:release": "node scripts/test-timing.mjs",
+    "test:ui": "pnpm --dir web test:ui",
+    "package:source": "node scripts/package-source.mjs",
+    "check:tools": "tsx scripts/check-tools.ts",
+    "check:bridge": "tsx scripts/check-model-bridge.ts",
+    "check:docker": "tsx scripts/check-docker.ts",
+    "check:harnesses": "tsx scripts/check-harnesses.ts"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.6"
+  }
+}

@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// This entry point must also run in a fresh source extraction without node_modules.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const [command, ...flags] = args;
+const print = value => process.stdout.write(JSON.stringify(value) + '\n');
+function fail(error, message) {
+  process.stderr.write(JSON.stringify({ error, message }) + '\n');
+  process.exitCode = 1;
+}
+function executable(name) {
+  return (process.env.PATH ?? '').split(path.delimiter).some(dir => {
+    if (!path.isAbsolute(dir)) return false;
+    try {
+      const file = path.join(dir, name);
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.statSync(file).isFile();
+    } catch { return false; } // Search the remaining PATH entries.
+  });
+}
+function doctor() {
+  const files = (...names) => names.every(name => fs.statSync(path.join(root, name), { throwIfNoEntry: false })?.isFile());
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const node = major > 22 || major === 22 && minor >= 18;
+  const dependencies = files('node_modules/zod/package.json') && (files('release.json') ||
+    files('node_modules/typescript/package.json', 'web/node_modules/react/package.json', 'web/node_modules/vite/package.json'));
+  const required = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).studioRuntimeFiles;
+  const present = name => {
+    const file = fs.lstatSync(path.join(root, name), { throwIfNoEntry: false });
+    return file?.isFile() && file.size > 0;
+  };
+  let built = Array.isArray(required) && required.length > 0 && required.every(present);
+  if (built) {
+    try {
+      const modules = JSON.parse(fs.readFileSync(path.join(root, 'dist/runtime-files.json'), 'utf8'));
+      const chunks = JSON.parse(fs.readFileSync(path.join(root, 'web/dist/.vite/manifest.json'), 'utf8'));
+      const entry = chunks['index.html']?.file;
+      const html = fs.readFileSync(path.join(root, 'web/dist/index.html'), 'utf8');
+      built = Array.isArray(modules) && modules.length > 0 && modules.every(name =>
+        typeof name === 'string' && /^[\w-]+(?:\/[\w-]+)*\.m?js$/.test(name) && present('dist/' + name)) &&
+        !!entry?.endsWith('.js') && html.includes('src="/' + entry + '"') && Object.values(chunks).every(chunk =>
+          [...chunk.imports ?? [], ...chunk.dynamicImports ?? []].every(key => Object.hasOwn(chunks, key)) &&
+          [chunk.file, ...chunk.css ?? [], ...chunk.assets ?? []].every(name =>
+            /^assets\/[\w.-]+$/.test(name) && present('web/dist/' + name)));
+    } catch { built = false; } // A partial build still needs to be repairable with setup.
+  }
+  const ready = !!(node && dependencies && built);
+  return {
+    ready, node: process.versions.node, supportedNode: node, pnpm: executable('pnpm'), git: executable('git'),
+    codex: executable('codex'), claude: executable('claude'), opencode: executable('opencode'), dependencies, built,
+    next: !node ? 'Use Node.js 22.18 or newer.' : ready ? './daytwobench catalog' : './daytwobench setup',
+  };
+}
+
+function setup(offline) {
+  if (!executable('pnpm')) return fail('pnpm_missing', 'Install pnpm to prepare the source checkout.');
+  const install = ['install', '--frozen-lockfile', ...(offline ? ['--offline'] : [])];
+  const steps = [['dependencies', install], ['web_dependencies', ['--dir', 'web', ...install]], ['build', ['build']]];
+  for (const [name, argv] of steps) {
+    // Never forward package-manager diagnostics containing registry details or local paths.
+    const result = spawnSync('pnpm', argv, { cwd: root, stdio: 'ignore', env: { ...process.env, CI: 'true' } });
+    if (result.status !== 0) return fail(name + '_failed', 'Check pnpm, the lockfiles and the local cache. Inspect the failed step locally.');
+  }
+  const status = doctor();
+  if (!status.ready) return fail('setup_incomplete', 'Check the local build and dependencies.');
+  print({ ...status, offline, installed: true });
+}
+
+async function main() {
+  const status = doctor();
+  if (command === 'doctor' && flags.length === 0) return print(status);
+  if (!status.supportedNode) return fail('node_version', status.next);
+  if (command === 'setup' && (flags.length === 0 || flags.length === 1 && flags[0] === '--offline')) return setup(flags.length === 1);
+  if (!status.ready) {
+    if (!command || command === 'help' || args.includes('--help')) {
+      return print({ command: './daytwobench <command>', commands: ['doctor', 'setup [--offline]', 'help'], next: status.next });
+    }
+    return fail('setup_required', 'Run ./daytwobench setup first. Use --offline for a populated local cache.');
+  }
+  const { runAgentCli } = await import('./dist/agent-cli.js');
+  await runAgentCli(args, root);
+}
+main().catch(() => fail('bootstrap_failed', 'Check ./daytwobench doctor and rebuild Studio with ./daytwobench setup.'));

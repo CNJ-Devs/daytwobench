@@ -1,0 +1,276 @@
+import { trackLabel } from '../../../src/core/track-identity';
+import { useI18n } from '@/i18n';
+import { useEffect, useMemo, useRef } from 'react';
+import {
+  ArrowLeft, Check, ChevronRight, CircleCheck, CircleDot, Clock3, FileDiff, GitBranch, GitCommitHorizontal,
+  GitMerge, GitPullRequest, History, MessageSquare, X,
+} from 'lucide-react';
+import { active, href, navigate, runRevision, runUrl, useQuery, useResource } from '@/lib/client';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Choice, Disclosure, ErrorNote, Loading, Markdown, Placeholder, RunPicker, Sha, Status } from '@/components/shared';
+import type { ForgeComment, ForgeData, Issue, PullRequest, RunState } from '@/types';
+
+const clearSource = { file: null, line: null, sha: null };
+const resetBoard = { ...clearSource, pr: null, issue: null, diff: null, filter: null, task: null };
+const showPR = (n: number) => navigate({ ...clearSource, view: 'prs', issue: null, pr: n, diff: null });
+const showIssue = (n: number) => navigate({ ...clearSource, view: 'issues', filter: null, issue: n, pr: null, diff: null });
+
+export function Forge({ run, runs }: { run: RunState; runs: RunState[] }) {
+  const { t, date, num, statusLabel } = useI18n();
+  const query = useQuery();
+  const arms = Object.values(run.arms);
+  const arm = arms.find(a => a.armId === query.get('arm')) ?? arms[0];
+  const url = runUrl(run.runId) + '/forge/' + arm.armId;
+  const board = useResource<ForgeData>(url, { revision: runRevision(run), interval: active(run) ? 6000 : 0 });
+  const view = query.get('view') === 'issues' ? 'issues' : 'prs';
+  const data = board.data;
+  const prs = [...(data?.pullRequests ?? [])].reverse();
+  const filter = ['open', 'closed'].find(status => query.get('filter') === status) ?? 'all';
+  const issues = [...(data?.issues ?? [])].reverse().filter(i => filter === 'all' || filter === i.state);
+  const pr = prs.find(p => String(p.number) === query.get('pr')) ?? prs[0];
+  const issue = issues.find(i => String(i.id) === query.get('issue')) ?? issues[0];
+  return <div className="page">
+    <div className="page-heading">
+      <h1>{t('forge')}</h1>
+      <div className="actions">
+        <RunPicker runs={runs} run={run} />
+        <div className="arm-picker"><Choice label={t('forgeArm')} value={arm.armId} icon={GitBranch}
+          options={arms.map(a => ({ value: a.armId, label: a.displayName }))}
+          onChange={id => navigate({ ...resetBoard, arm: id })} /></div>
+      </div>
+    </div>
+    {board.error && <ErrorNote message={board.error} retry={board.refresh} />}
+    {board.loading && <Loading />}
+    {data && <section className="panel forge">
+      <Tabs value={view} onValueChange={value => navigate({ ...resetBoard, view: value })}>
+        <div className="forge-toolbar">
+          <TabsList variant="line" aria-label={t('repository')}>
+            <TabsTrigger value="prs"><GitPullRequest aria-hidden="true" />{t('prs')} <span className="counter">{num(prs.length)}</span></TabsTrigger>
+            <TabsTrigger value="issues"><CircleDot aria-hidden="true" />{t('issues')} <span className="counter">{num(data.issues.length)}</span></TabsTrigger>
+          </TabsList>
+          <Sheet>
+            <SheetTrigger asChild><Button variant="ghost" size="sm">
+              <History aria-hidden="true" />
+              {t(data.commits.length === 1 ? 'oneCommit' : 'commits', { count: num(data.commits.length) })}</Button></SheetTrigger>
+            <SheetContent className="history-sheet"><SheetHeader><SheetTitle>{t('history')}</SheetTitle>
+              <SheetDescription>{trackLabel(run)} · {arm.displayName}</SheetDescription>
+            </SheetHeader><ol className="timeline">{data.commits.map(c => {
+              const linked = prs.find(p => p.mergeCommitSha === c.sha || p.headSha === c.sha);
+              return <li key={c.sha}>{c.parents.length > 1 ? <GitMerge aria-hidden="true" /> : <GitCommitHorizontal aria-hidden="true" />}
+                <div className="row"><Sha sha={c.sha} /><time>{date(c.createdAt)}</time></div>
+                <strong>{c.subject}</strong>
+                {c.body && <pre className="commit-body">{c.body}</pre>}
+                {linked && <Badge variant="outline">{t('prNumber', { number: linked.number })}</Badge>}
+              </li>;
+            })}</ol></SheetContent>
+          </Sheet>
+        </div>
+        <TabsContent value="prs">
+          {!pr ? <Placeholder title={t('noPRs')} icon={GitPullRequest}
+            detail={t('noPRsHint')} /> :
+            <div className="board-grid">
+              <div className="board-index" aria-label={t('prList')}>
+                {prs.map(p => <button key={p.number} type="button" className="board-entry"
+                  aria-pressed={pr.number === p.number} onClick={() => showPR(p.number)}>
+                  <div className="row"><code>#{p.number} {p.taskId && '· ' + p.taskId}</code><Status value={p.state} /></div>
+                  <strong>{p.title}</strong>
+                  <div className="row sub"><CheckSummary pr={p} /><Diffstat pr={p} /></div>
+                </button>)}
+              </div>
+              <PRDetail key={url + pr.number} pr={pr} url={url} refresh={board.refresh} />
+            </div>}
+        </TabsContent>
+        <TabsContent value="issues">
+          <div className="board-grid">
+            <div className="board-index">
+              <div className="filter-bar">
+                <ToggleGroup type="single" value={filter} size="sm" aria-label={t('issueState')} onValueChange={value => {
+                  if (value) navigate({ filter: value === 'all' ? null : value, issue: null });
+                }}>{['all', 'open', 'closed'].map(state =>
+                  <ToggleGroupItem key={state} value={state}>{state === 'all' ? t('all') : statusLabel(state)}</ToggleGroupItem>)}</ToggleGroup>
+              </div>
+              {issues.map(i => <button type="button" key={i.id} className="board-entry" aria-pressed={issue?.id === i.id}
+                onClick={() => navigate({ issue: i.id })}>
+                <div className="row"><code>#{i.id}</code><Status value={i.state} /></div>
+                <strong>{i.title}</strong><Labels issue={i} />
+              </button>)}
+            </div>
+            {issue ? <IssueDetail key={url + issue.id} issue={issue} prs={prs} run={run.runId} arm={arm.armId} /> :
+              <Placeholder icon={CircleCheck} title={filter === 'all' ? t('noIssues') : t(filter === 'open' ? 'noOpen' : 'noClosed')}
+                detail={filter === 'all' ? t('noTickets') : t('changeFilter')} />}
+          </div>
+        </TabsContent>
+      </Tabs>
+    </section>}
+  </div>;
+}
+
+function CheckSummary({ pr }: { pr: PullRequest }) {
+  const { t } = useI18n();
+  const passed = pr.checks.filter(c => c.passed).length;
+  const Icon = !pr.checks.length ? Clock3 : passed === pr.checks.length ? Check : X;
+  return <span className="check-result" data-state={!pr.checks.length ? 'pending' : passed === pr.checks.length ? 'pass' : 'fail'}>
+    <Icon aria-hidden="true" />{pr.checks.length ?
+      t(pr.checks.length === 1 ? 'oneCheck' : 'checks', { passed, total: pr.checks.length }) : t('awaitChecks')}
+  </span>;
+}
+
+function Diffstat({ pr }: { pr: PullRequest }) {
+  const { num } = useI18n();
+  return <span className="stat"><span>+{num(pr.diffstat.additions)}</span><span>−{num(pr.diffstat.deletions)}</span></span>;
+}
+
+function PRDetail({ pr, url, refresh }: { pr: PullRequest; url: string; refresh: () => void }) {
+  const { t, date, duration, num } = useI18n();
+  const query = useQuery();
+  const description = pr.body.replace(/^(?:closes|fixes|refs)\s+#(\d+)\.?[ \t]*$/gim,
+    (line, id) => pr.linkedIssues.includes(Number(id)) ? '' : line).trim();
+  const expanded = query.get('diff') === '1';
+  const sha = query.get('sha');
+  const side = sha && sha === pr.headSha ? 'head' : sha && sha === pr.baseSha ? 'base' : undefined;
+  const diff = useResource<{ diff: string; baseSha: string; headSha: string }>(expanded && pr.baseSha && pr.headSha ? `${url}/pr/${pr.number}/diff` : undefined,
+    { revision: pr.baseSha + ':' + pr.headSha });
+  const mismatch = diff.data && (diff.data.baseSha !== pr.baseSha || diff.data.headSha !== pr.headSha);
+  useEffect(() => {
+    if (mismatch) refresh();
+  }, [mismatch, refresh]);
+  return <article className="item-detail">
+    <div className="item-header">
+      <h2>{pr.title} <span>#{pr.number}</span></h2>
+      <div className="meta"><Status value={pr.state} />
+        <code>{pr.headBranch}</code><ArrowLeft className="reverse" aria-label={t('into')} /><code>{pr.baseBranch}</code>
+        <time>{date(pr.mergedAt ?? pr.createdAt)}</time>
+      </div>
+    </div>
+    <div className="section-body">
+      {description ? <Markdown text={description} /> : !pr.linkedIssues.length && <p>{t('noDescription')}</p>}
+      {pr.linkedIssues.length > 0 && <div className="links">{pr.linkedIssues.map(id =>
+        <Button key={id} variant="outline" size="sm" onClick={() => showIssue(id)}><CircleDot aria-hidden="true" />
+          {t(pr.closingIssues.includes(id) ? 'closes' : 'refs', { id })}<ChevronRight aria-hidden="true" />
+        </Button>)}</div>}
+    </div>
+    <div className="pr-proof">
+      <div><span>{t('head')}</span>{pr.headSha ? <Sha sha={pr.headSha} /> : t('draft')}</div>
+      {pr.mergeCommitSha && <div><span>{t('merge')}</span><Sha sha={pr.mergeCommitSha} /></div>}
+    </div>
+    <Disclosure title={t('hostChecks')} extra={<CheckSummary pr={pr} />}>
+      {pr.checks.length ? pr.checks.map((check, i) => <div key={i} className="check-log">
+        <div className="row"><code>{check.command}</code><Status value={check.passed ? 'passed' : 'failed'} /></div>
+        <small>{t('exitCode', { code: check.exitCode ?? '—' })} · {duration(check.elapsedMs)}</small>
+        <pre tabIndex={0} className="output">{check.output || t('noOutput')}</pre>
+      </div>) : <p className="section-body">{t('noHostChecks')}</p>}
+    </Disclosure>
+    {pr.headSha && <Disclosure title={t('diff')} extra={<span className="stat-label">
+      {t(pr.diffstat.files === 1 ? 'oneFile' : 'files', { count: num(pr.diffstat.files) })} <Diffstat pr={pr} /></span>}
+      open={expanded} onOpenChange={open => navigate({ ...clearSource, diff: open ? 1 : null, pr: pr.number }, true)}>
+      {diff.loading && <Loading />}{diff.error && <ErrorNote message={diff.error} retry={diff.refresh} />}
+      {diff.data && !mismatch && <UnifiedDiff content={diff.data.diff} side={side}
+        file={query.get('file')} lineNumber={Number(query.get('line'))} />}
+    </Disclosure>}
+    {pr.comments.length > 0 && <ol className="timeline">{pr.comments.map((c, i) => <Comment key={i} comment={c} />)}</ol>}
+  </article>;
+}
+
+function Labels({ issue }: { issue: Issue }) {
+  return <span className="issue-labels">{issue.labels.map(label =>
+    <Badge key={label} variant="secondary" data-tone={label.startsWith('type:') ? 'working' : 'muted'}>{label}</Badge>)}</span>;
+}
+
+function Comment({ comment }: { comment: ForgeComment }) {
+  const { t, date } = useI18n();
+  const [body, ...log] = comment.body.split('\nChecks:\n');
+  return <li><MessageSquare aria-hidden="true" />
+    <time>{date(comment.createdAt)}</time><p className="comment-body">{body}</p>
+    {!!log.length && <Disclosure title={t('verification')}><pre tabIndex={0} className="output">{log.join('\n')}</pre></Disclosure>}
+  </li>;
+}
+
+function IssueDetail({ issue, prs, run, arm }: {
+  issue: Issue; prs: PullRequest[]; run: string; arm: string;
+}) {
+  const { t, date, num, apiLabel } = useI18n();
+  const linked = prs.filter(p => p.linkedIssues.includes(issue.id));
+  return <article className="item-detail">
+    <div className="item-header"><h2>{issue.title} <span>#{issue.id}</span></h2>
+      <div className="meta"><Status value={issue.state} /><Labels issue={issue} /><time>{date(issue.createdAt)}</time></div>
+    </div>
+    <div className="section-body">
+      <Markdown text={issue.body || t('noDescription')} />
+      <div className="links">{linked.map(p => <Button key={p.number} variant="outline" size="sm" onClick={() => showPR(p.number)}>
+        <GitPullRequest aria-hidden="true" />{t('prNumber', { number: p.number })}<ChevronRight aria-hidden="true" /></Button>)}</div>
+    </div>
+    <h3 className="subheading">{t('timeline')}</h3>
+    <ol className="timeline">
+      <li><CircleDot aria-hidden="true" /><time>{date(issue.createdAt)}</time><p>{t('opened')}</p></li>
+      {issue.comments.map((c, i) => <Comment key={i} comment={c} />)}
+      {issue.state === 'closed' && <li><CircleCheck aria-hidden="true" />
+        <p>{t('status.closed')} · {issue.closeReason && apiLabel(issue.closeReason.replace('_', ' '))}</p></li>}
+    </ol>
+    {!!issue.anchors.length && <section className="anchors">
+      <h3 className="subheading">{t('anchors')} <span className="counter">{num(issue.anchors.length)}</span></h3>
+      {issue.anchors.map((a, i) => <div className="anchor" key={i}>
+        <div className="row"><a className="source-link" href={href({
+          run, arm, view: 'prs', issue: null, filter: null, pr: a.prNumber,
+          diff: 1, file: a.path, line: a.line, sha: a.sha,
+        })}>
+          <FileDiff aria-hidden="true" /><code>{a.path}:{a.line}</code></a><Sha sha={a.sha} /></div>
+        <pre tabIndex={0} className="output">{a.preview}</pre>
+      </div>)}
+    </section>}
+  </article>;
+}
+
+// Git can quote path bytes with octal escapes in a unified diff.
+function diffPath(header: string) {
+  const value = header.slice(4).replace(/\t$/, '');
+  if (!value.startsWith('"')) return value.slice(2);
+  const decoded = value.slice(1, -1).replace(/(?:\\[0-7]{3})+/g, encoded =>
+    new TextDecoder().decode(Uint8Array.from(encoded.split('\\').slice(1), octal => parseInt(octal, 8))));
+  return decoded.replace(/\\"/g, '"').slice(2);
+}
+
+function UnifiedDiff({ content, side, file, lineNumber }: {
+  content: string; side?: 'base' | 'head'; file?: string | null; lineNumber?: number;
+}) {
+  const { t } = useI18n();
+  const target = useRef<HTMLSpanElement>(null);
+  const lines = useMemo(() => {
+    let left = 0, right = 0, inHunk = false, oldPath = '', newPath = '';
+    return content.trimEnd().split('\n').map(line => {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk) {
+        left = Number(hunk[1]); right = Number(hunk[2]); inHunk = true;
+        return { line, kind: 'hunk' };
+      }
+      if (line.startsWith('diff --git ')) { inHunk = false; oldPath = ''; newPath = ''; }
+      if (!inHunk && line.startsWith('--- ')) oldPath = diffPath(line);
+      if (!inHunk && line.startsWith('+++ ')) newPath = diffPath(line);
+      if (!inHunk || line.startsWith('\\')) return { line, kind: line.startsWith('diff --git ') ? 'file' : 'header' };
+      if (line.startsWith('+')) return { line, right: right++, kind: 'add', path: newPath };
+      if (line.startsWith('-')) return { line, left: left++, kind: 'del', path: oldPath };
+      return { line, left: left++, right: right++, kind: 'context' };
+    });
+  }, [content]);
+  const match = side && file && lineNumber ? lines.findIndex(l => l.path === file &&
+    (side === 'head' ? l.right : l.left) === lineNumber) : -1;
+  useEffect(() => {
+    if (match < 0) return;
+    const frame = requestAnimationFrame(() => {
+      target.current?.focus({ preventScroll: true });
+      target.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [match, content]);
+  if (!content) return <Placeholder title={t('noChanges')} />;
+  return <div role="region" tabIndex={0} aria-label={t('diff')} className="diff">
+    <pre>{lines.map((l, i) => <span className="diff-line" data-kind={l.kind} key={i}
+      ref={match === i ? target : null} tabIndex={match === i ? -1 : undefined}
+      aria-current={match === i ? 'location' : undefined}>
+      <span aria-hidden="true">{l.left}</span><span aria-hidden="true">{l.right}</span><code>{l.line}{'\n'}</code>
+    </span>)}</pre>
+  </div>;
+}
