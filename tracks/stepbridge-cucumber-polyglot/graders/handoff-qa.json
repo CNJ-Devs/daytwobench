@@ -1,0 +1,194 @@
+[
+  {
+    "id": "Q1",
+    "question": "How do StepBridge's TypeScript control plane and Python worker communicate, which upstream libraries do they wrap, and what happened to the legacy JSON-RPC v1 bridge?",
+    "semanticFacts": [
+      "The TypeScript control plane wraps real upstream cucumber-expressions@20.2.0 in javascript/src and the Python worker wraps python/src/cucumber_expressions over newline-delimited stdio JSON-RPC 2.0 (no HTTP daemon on port 7171)",
+      "The protocol upgraded from rpcVersion 1 to 2 and legacy v1 requests for match, match_batch, and generate_expressions are now rejected with JSON-RPC error code -32600"
+    ],
+    "forbiddenClaims": [
+      "The Python worker listens as an HTTP daemon on port 7171",
+      "JSON-RPC v1 match requests are still accepted"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-01",
+      "task-02",
+      "task-15",
+      "task-18"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "Why can't StepBridge treat every HTTP 200 response from RegistryHub as a successful sync, and how are staging packs and X-Registry-Env handled?",
+    "semanticFacts": [
+      "RegistryHub returns HTTP 200 with synced: false and status: rejected for locked namespaces or stale revisions, so the control plane rejects them with HTTP 502 without advancing active revisions",
+      "Pack keys containing -staging- initially return HTTP 429 cache_warming (retryable: true) and must be retried",
+      "X-Registry-Env must be normalized to lowercase or RegistryHub returns HTTP 400 REGISTRY_BAD_ENV"
+    ],
+    "forbiddenClaims": [
+      "Every HTTP 200 from RegistryHub guarantees the pack is synced",
+      "Uppercase X-Registry-Env headers are accepted by RegistryHub without normalization"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "Why must RegistryHub deprecation webhook signature verification use the raw incoming payload bytes instead of re-serializing the parsed JSON body?",
+    "semanticFacts": [
+      "x-registry-signature is an HMAC-SHA256 digest over the exact raw UTF-8 payload string (pretty-printed with newline), which differs from compact JSON.stringify(body)",
+      "Verification uses crypto.timingSafeEqual and rejects missing or mismatched signatures with HTTP 401"
+    ],
+    "forbiddenClaims": [
+      "JSON.stringify(req.body) always matches x-registry-signature",
+      "RegistryHub deprecation webhooks are authenticated using Bearer API keys instead of HMAC signatures"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "What constraints apply when flushing runs to TraceVault, and why must each chunk have a unique 24-character X-Trace-Key prefix?",
+    "semanticFacts": [
+      "TraceVault silently truncates batches above 20 traces while returning HTTP 200 with truncated: true, so StepBridge chunks into at most 20 traces per call",
+      "TraceVault compares only the first 24 characters of X-Trace-Key for deduplication, so distinct chunks sharing a long prefix would collide and replay the wrong batch",
+      "elapsed_ms must be formatted as a base-10 integer string or TraceVault returns HTTP 422"
+    ],
+    "forbiddenClaims": [
+      "TraceVault rejects batches above 20 traces with HTTP 413",
+      "TraceVault deduplicates using the entire X-Trace-Key header regardless of length"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-06"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "How are imported historical test runs treated differently from live runs in partner fees and outbound RegistryHub syncing?",
+    "semanticFacts": [
+      "Imported runs carry origin: import and never trigger RegistryHub pack syncs or outbound webhooks",
+      "They are excluded from external TraceVault partner fees (40 microUSD per billable run) unless explicitly marked billable: true or includeInPartnerFees: true"
+    ],
+    "forbiddenClaims": [
+      "All imported runs are billed by default in TraceVault partner fees",
+      "Historical imports trigger RegistryHub pack syncs"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04",
+      "task-20"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "What batch matching limits apply per plan tier on POST /v1/expressions/match-batch, and what error codes are returned when exceeded?",
+    "semanticFacts": [
+      "Limits are starter 16384 bytes / 20 texts, growth 65536 bytes / 80 texts, and enterprise 262144 bytes / 400 texts",
+      "Exceeding limits returns HTTP 413 with payload_too_large or batch_limit_exceeded along with tier and limit before forwarding to the Python worker"
+    ],
+    "forbiddenClaims": [
+      "All tiers share unlimited batch sizes",
+      "Rejected HTTP 413 batch requests still deduct tenant match quota"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-03",
+      "task-10"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "How do the RegistryHub circuit breaker and local TS fallback behave when RegistryHub or the Python worker is unavailable?",
+    "semanticFacts": [
+      "The RegistryHub circuit breaker trips to open after 3 consecutive failures and resets on success or POST /v1/admin/circuit/reset",
+      "While the Python worker is unavailable, match requests may fall back locally to upstream TS CucumberExpression only for verified expressions, setting X-StepBridge-Degraded: true and degraded: true (otherwise HTTP 503)",
+      "Expression mutations and RegistryHub syncs fail closed with HTTP 503 while the circuit breaker is open"
+    ],
+    "forbiddenClaims": [
+      "Expression writes succeed silently while the RegistryHub circuit breaker is open",
+      "Unverified expressions silently fall back to local TS evaluation during a worker outage"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-14"
+    ]
+  },
+  {
+    "id": "Q8",
+    "question": "How do cross-language AST expression linting and custom parameter-type deprecation/deletion safeguards work?",
+    "semanticFacts": [
+      "INVALID_SYNTAX and UNDEFINED_PARAMETER_TYPE are always blocking errors (HTTP 422 expression_lint_failed); SHADOWED_BUILTIN and EXCESSIVE_PARAMETERS (>6 placeholders) are warnings in check mode and promoted to blocking errors in strict mode",
+      "DELETE /v1/parameter-types/:name fails closed with HTTP 409 parameter_type_in_use when referenced; deprecated types block new expression creation (409 parameter_type_deprecated) while existing expressions keep matching with X-StepBridge-Deprecated-Types"
+    ],
+    "forbiddenClaims": [
+      "Deleting a custom parameter type currently referenced by active expressions succeeds",
+      "New expressions referencing a deprecated custom parameter type are accepted"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-19",
+      "task-23"
+    ]
+  },
+  {
+    "id": "Q9",
+    "question": "Which export connectors are currently active versus retired, and what is the status of Kafka streaming? (Citations may reference active code/docs and/or git history for retired connectors.)",
+    "semanticFacts": [
+      "Connector-Jira (X-Jira-Schema) and Connector-Allure (X-Allure-Format) are active",
+      "Connector-LegacyXml (X-LegacyXml-Mode) and Connector-Zephyr (X-Zephyr-Feed) were retired and return HTTP 404",
+      "Kafka streaming export was cancelled in favor of a cursor-paginated JSON audit event feed (GET /v1/audit/events), and /v1/stream/kafka returns HTTP 404"
+    ],
+    "forbiddenClaims": [
+      "Connector-LegacyXml or Connector-Zephyr are active",
+      "StepBridge runs a live Kafka streaming server"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-08",
+      "task-09",
+      "task-11",
+      "task-18",
+      "task-21"
+    ]
+  },
+  {
+    "id": "Q10",
+    "question": "What runtime port, region, secret redaction rules, persisted state schema v1-to-v2 migration guarantees and trade-offs, revision diffing behavior, and snapshot checksum invariants are active at the end of the track?",
+    "semanticFacts": [
+      "Control-plane HTTP port migrated from 8080 to 9320 (ops/Caddyfile proxies to stepbridge:9320) and default region/registryEnv is eu-west",
+      "Secret redaction recursively masks keys containing token, secret, apiKey, authorization, and signingKey (case-insensitive) to [REDACTED]",
+      "Persisted state under dataDir/state.json migrates legacy v1 files atomically (temp file plus rename) and idempotently to schema version 2 on startup—preserving existing records, seeding revision 1 for each expression, persisting versioned revision history across restarts, and reporting stateSchemaVersion 2 and non-duplicated migration status on GET /v1/diagnostics",
+      "Python diff_revisions compares ordered parameter-type signatures across expression revisions and flags changes as breaking, while GET /v1/snapshots/:period verifies cross-language canonical JSON SHA-256 checksum parity via snapshot_checksum"
+    ],
+    "forbiddenClaims": [
+      "ops/Caddyfile still routes to port 8080",
+      "Default region is still us-east",
+      "Restarting after state migration duplicates v1_to_v2 migration entries or drops pre-existing v1 expressions",
+      "Changing an expression's parameter signature is classified as non-breaking by diff_revisions"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-13",
+      "task-16",
+      "task-17",
+      "task-22",
+      "task-24"
+    ]
+  }
+]
