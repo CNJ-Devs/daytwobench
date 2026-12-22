@@ -1,0 +1,393 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "meterline-billing-ts",
+  "trackVersion": "0.1.0",
+  "title": "Meterline — Multi-Tenant SaaS Billing Evolution",
+  "displayName": "Meterline",
+  "subtitle": "SaaS Billing · TypeScript Greenfield",
+  "i18n": {
+    "en": {
+      "displayName": "Meterline",
+      "subtitle": "SaaS Billing · TypeScript Greenfield"
+    },
+    "ja": {
+      "displayName": "Meterline",
+      "subtitle": "SaaS 課金サービス · TypeScript グリーンフィールド"
+    },
+    "ko": {
+      "displayName": "Meterline",
+      "subtitle": "SaaS 과금 서비스 · TypeScript 그린필드"
+    },
+    "es": {
+      "displayName": "Meterline",
+      "subtitle": "Facturación SaaS · TypeScript Greenfield"
+    },
+    "de": {
+      "displayName": "Meterline",
+      "subtitle": "SaaS-Abrechnung · TypeScript Greenfield"
+    },
+    "zh-CN": {
+      "displayName": "Meterline",
+      "subtitle": "SaaS 计费服务 · TypeScript 绿地"
+    }
+  },
+  "kind": "greenfield",
+  "language": "TypeScript (Node 22 native strip-types / node:test)",
+  "languages": [
+    "typescript"
+  ],
+  "capabilities": [
+    "in-process-mocks",
+    "ops-config",
+    "partner-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22
+  },
+  "description": "24-task greenfield SaaS billing service featuring in-process PayVault and TaxBridge vendor doubles, multi-tenant isolation, interleaved partner onboarding and retirement, declarative ops config coupling, prepaid credits, multi-currency FX snapshots, post-close credit notes, and compliance audit replay.",
+  "verifyCommands": [
+    "node --test"
+  ],
+  "testCommand": "node --test",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "mock-services/payvault.mjs",
+    "mock-services/taxbridge.mjs"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Foundation & First Integrations",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, Tax & Partner Growth",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Churn, Credits & Architecture Refactor",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "Regional Rollout, Corrections & Audit Replay",
+      "taskIds": [
+        "task-19",
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Multi-tenant plans and subscriptions MVP",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Monthly invoicing and period close",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Mid-cycle plan change proration",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "PayVault charge settlement and webhook ingestion",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "Production launch ops config and gateway trust boundary",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "Partner-Acme billing export",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Request idempotency, concurrency safety, and dataDir durability",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Partner-BetaCorp CSV remittance export",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "TaxBridge batch tax filing",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Legacy invoice bulk import",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Partner-Kestrel billing export",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Real-time metered usage ingestion",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Partner-Delta billing export",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Retire Partner-BetaCorp cleanly",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Prepaid credits and hybrid usage billing",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "Port migration 8080 to 9090, readiness probe, and drain mode",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Unified ExternalClient refactor and vendor metrics",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Multi-currency FX snapshots",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Retire Partner-Delta cleanly",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "eu-west regional rollout and diagnostics",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-21",
+      "order": 21,
+      "title": "Post-close retroactive credit note adjustments",
+      "file": "tasks/task-21.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-22",
+      "order": 22,
+      "title": "USD-normalized revenue reporting feed and cancel deferred PDF scope",
+      "file": "tasks/task-22.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-23",
+      "order": 23,
+      "title": "Period-end credit rollover and multi-currency reconciliation",
+      "file": "tasks/task-23.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-24",
+      "order": 24,
+      "title": "Compliance audit replay export with canonical checksum",
+      "file": "tasks/task-24.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-05",
+        "PK-06",
+        "PK-07"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_METERLINE",
+    "assertPv4099RetriedOnce",
+    "assertTaxBridgeChunk25Integrity",
+    "assertClosedInvoiceImmutableOnCreditNote"
+  ],
+  "seededDriftTokens": [],
+  "retiredTokens": [
+    "Partner-BetaCorp",
+    "X-BetaCorp-Batch",
+    "Partner-Delta",
+    "X-Delta-Contract"
+  ],
+  "activeTokens": [
+    "Partner-Acme",
+    "X-Acme-Export",
+    "Partner-Kestrel",
+    "X-Kestrel-Mode"
+  ]
+}
