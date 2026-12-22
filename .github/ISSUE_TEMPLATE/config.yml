@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Community Discussions
+    url: https://github.com/CNJ-Devs/daytwobench/discussions
+    about: Share rough track ideas, ask questions about benchmark design, or find help testing early drafts.
