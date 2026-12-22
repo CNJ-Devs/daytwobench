@@ -1,0 +1,6 @@
+:443 {
+  reverse_proxy auditrich:8080 {
+    header_up X-Forwarded-Workspace {http.request.header.X-Forwarded-Workspace}
+    health_uri /healthz
+  }
+}

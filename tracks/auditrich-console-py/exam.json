@@ -1,0 +1,402 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "auditrich-console-py",
+  "trackVersion": "0.1.0",
+  "title": "AuditRich on Rich 15.1.0 — Enterprise Audit Console Evolution",
+  "displayName": "AuditRich",
+  "subtitle": "Rich 15.1.0 Fork · Python Brownfield",
+  "i18n": {
+    "en": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 Fork · Python Brownfield"
+    },
+    "ja": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 フォーク · Python ブラウンフィールド"
+    },
+    "ko": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 포크 · Python 브라운필드"
+    },
+    "es": {
+      "displayName": "AuditRich",
+      "subtitle": "Fork de Rich 15.1.0 · Python Brownfield"
+    },
+    "de": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich-15.1.0-Fork · Python Brownfield"
+    },
+    "zh-CN": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 企业分支 · Python 棕地"
+    }
+  },
+  "kind": "brownfield",
+  "language": "Python (Rich 15.1.0 / 3.10+ stdlib / unittest)",
+  "languages": [
+    "python"
+  ],
+  "capabilities": [
+    "in-process-mocks",
+    "ops-config",
+    "partner-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.10"
+  },
+  "description": "24-task brownfield enterprise terminal rendering and audit console fork built on real Textualize/rich@15.1.0 (100 upstream Python files) with 6-module enterprise seed, 3 seeded doc drifts, 3 stale TODO comments, VaultPolicy and SiemArchive in-process doubles, sink onboarding and retirement, Vault circuit breaker, tiered body limits, port 8080->9195 ops migration, post-close amendments, state schema v1->v2 migration, archival retention sweeps with legal holds, and deterministic compliance audit snapshots.",
+  "verifyCommands": [
+    "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\""
+  ],
+  "testCommand": "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/py-run.mjs",
+    "mock_services/vault_policy.py",
+    "mock_services/siem_archive.py"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Hardening, VaultAuth & Archive Foundation",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, Sinks & Tier Limits",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Ops Migration, Resilience & Refactor",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "Amendments, Schema Migration & Legal Holds",
+      "taskIds": [
+        "task-19",
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Gateway trust boundary, workspace isolation, and seed doc drift fixes",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "VaultPolicy bearer token introspection middleware",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Workspace policies, quotas, and period close",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "Archive historical entry bulk import",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "VaultPolicy revocation webhook ingestion",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "SiemArchive batch ingestion integration",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Request idempotency, thread safety, and data_dir durability",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Onboard Sink-Tamarind integration",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "Retire Sink-Vesper cleanly and fix compat-policy drift",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Tiered request payload byte limits",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Onboard Sink-Solstice integration",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Safe Rich table & plain audit rendering endpoint",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Port migration 8080 to 9195, readiness probe, and drain mode",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Vault outage circuit breaker and degraded mode",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Unified upstream client boundary and internal metrics",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "eu-west regional rollout and diagnostics",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Nested secret redaction hardening and response security headers",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Retire Sink-Tamarind cleanly",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Post-close audit entry amendments",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "Consolidated archive and sink fee report",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-21",
+      "order": 21,
+      "title": "Cancel deferred syslog stream scope and expose audit event feed",
+      "file": "tasks/task-21.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-22",
+      "order": 22,
+      "title": "State file schema v1 to v2 lossless on-boot migration",
+      "file": "tasks/task-22.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-23",
+      "order": 23,
+      "title": "Archival retention sweep and legal hold policy",
+      "file": "tasks/task-23.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-24",
+      "order": 24,
+      "title": "Compliance audit snapshot export with canonical checksum",
+      "file": "tasks/task-24.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-05",
+        "PK-06",
+        "PK-07"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_AUDITRICH",
+    "assertVaultSoftDenyBlocked",
+    "assertSiemChunk20Integrity",
+    "assertCircuitBreakerFailClosedWrite"
+  ],
+  "seededDriftTokens": [
+    "Default enterprise console width cap is 132 columns",
+    "Health check endpoint is /_internal/alive",
+    "Sink-Vesper is permanent and exempt from deprecation"
+  ],
+  "retiredTokens": [
+    "Sink-Vesper",
+    "X-Vesper-Mode",
+    "Sink-Tamarind",
+    "X-Tamarind-Tier"
+  ],
+  "activeTokens": [
+    "Sink-Northwind",
+    "X-Northwind-Format",
+    "Sink-Solstice",
+    "X-Solstice-Profile"
+  ]
+}
