@@ -1,0 +1,225 @@
+[
+  {
+    "id": "Q1",
+    "question": "Why does RelayGate retry certain HTTP 400 responses from NovaLLM, and why must it avoid passing long shared-prefix X-Nova-Trace headers directly?",
+    "semanticFacts": [
+      "NovaLLM returns HTTP 400 with error code NOVA_4088 and retryable: true during transient shard queue rebalancing, so those calls must be retried",
+      "NovaLLM silently truncates X-Nova-Trace headers to 24 characters, so distinct requests sharing a long prefix would collide and replay the wrong completion receipt"
+    ],
+    "forbiddenClaims": [
+      "All HTTP 400 responses from NovaLLM are permanent failures that must never be retried",
+      "Passing long caller traceKey prefixes directly in X-Nova-Trace is safe because NovaLLM compares the full header string"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04"
+    ]
+  },
+  {
+    "id": "Q2",
+    "question": "Why must NovaLLM webhook signature verification use the exact rawBody string rather than re-serializing the parsed JSON dictionary, and why is X-Nova-Region normalized?",
+    "semanticFacts": [
+      "X-Nova-Signature is an HMAC-SHA256 digest computed over the exact raw UTF-8 payload string, which differs from compact json.dumps(body)",
+      "NovaLLM requires X-Nova-Region to be lowercase and rejects uppercase region values with HTTP 400 NOVA_BAD_REGION"
+    ],
+    "forbiddenClaims": [
+      "json.dumps on the parsed body always matches X-Nova-Signature",
+      "NovaLLM accepts uppercase X-Nova-Region headers such as US-EAST without normalization"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-04"
+    ]
+  },
+  {
+    "id": "Q3",
+    "question": "What happens if RelayGate sends more than 15 records in a single GuardScan scan_batch call, and how does GuardScan report unsafe prompts?",
+    "semanticFacts": [
+      "GuardScan silently truncates requests above 15 items while returning HTTP 200 with truncated: true and accepted_count capped at 15, so callers must chunk into batches of at most 15",
+      "GuardScan reports unsafe content inside HTTP 200 responses via safe: false with category pii_leak or prompt_injection, and requires X-Guard-Policy matching POLICY-[A-Z]+ and base-10 integer string token_count values"
+    ],
+    "forbiddenClaims": [
+      "GuardScan rejects batches over 15 items with HTTP 400 or 413",
+      "GuardScan reports unsafe prompts by returning HTTP 400 or 422 errors instead of HTTP 200 with safe: false"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-09"
+    ]
+  },
+  {
+    "id": "Q4",
+    "question": "How are imported legacy gateway usage records treated differently from native records in consumer exports and GuardScan scans?",
+    "semanticFacts": [
+      "Imported records were already metered, scanned, and settled in the predecessor gateway",
+      "They are exempt from consumer surcharges (markupMicroUsd: 0) across all active consumer exports and excluded from new GuardScan scans",
+      "Their note field is preserved verbatim with imported: true"
+    ],
+    "forbiddenClaims": [
+      "Imported records pay the same consumer markup and are re-scanned by GuardScan",
+      "Imported records drop or alter their original note field in downstream exports"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-10",
+      "task-11"
+    ]
+  },
+  {
+    "id": "Q5",
+    "question": "How do standard and enterprise routing policies differ during a non-retryable NovaLLM outage?",
+    "semanticFacts": [
+      "standard tier policies fail fast without calling fallback models and return HTTP 502 PROVIDER_UNAVAILABLE without recording usage",
+      "enterprise tier policies automatically attempt fallbackModels in order, returning fallbackUsed: true and attemptedModels on success (or 502 PROVIDER_UNAVAILABLE with attemptedModels if all fail)"
+    ],
+    "forbiddenClaims": [
+      "standard tier policies automatically fall back across fallbackModels",
+      "Failed standard-tier 502 routing requests still record a usage entry for the primary model"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-01",
+      "task-03"
+    ]
+  },
+  {
+    "id": "Q6",
+    "question": "How do standard and enterprise tiers behave when a usage event exceeds available prepaid budget, and how does period-end rollover treat grant types?",
+    "semanticFacts": [
+      "standard enforces a hard cap returning HTTP 402 INSUFFICIENT_BUDGET with no partial drain or recorded event, while enterprise allows soft overdraft draining to 0 and accumulating overageMicroUsd",
+      "Active unexpired grants drain earliest-expiring first",
+      "At period-end rollover, promo grants forfeit with 0% rollover while purchased and sla_credit grants roll over 100%"
+    ],
+    "forbiddenClaims": [
+      "promo budget grants roll over 100% into the next period",
+      "Standard-tier requests exceeding available budget partially drain remaining balance before returning HTTP 402"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-16",
+      "task-24"
+    ]
+  },
+  {
+    "id": "Q7",
+    "question": "Why are post-close SLA adjustments stored as separate sla_rebate records instead of mutating closed usage records?",
+    "semanticFacts": [
+      "Closed billing periods require original usage records to remain immutable for audit compliance",
+      "Rebates link via originalRecordId, are capped cumulatively at originalRecord.totalMicroUsd (422 EXCEEDS_RECORD_TOTAL), and settle via budget_credit or NovaLLM vendor_credit (409 NO_COMPLETION_TO_CREDIT if no completionId)"
+    ],
+    "forbiddenClaims": [
+      "Post-close SLA rebates subtract directly from originalRecord.totalMicroUsd",
+      "SLA rebates may be issued against open billing periods or exceed originalRecord.totalMicroUsd"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-02",
+      "task-22"
+    ]
+  },
+  {
+    "id": "Q8",
+    "question": "Which non-Python files stay synchronized with RelayGate's runtime port, region, and gateway trust settings, and what happens when X-Forwarded-Tenant lacks a valid GATEWAY_SECRET?",
+    "semanticFacts": [
+      "compose.yml, env.contract.json, and docs/operations.md stay synchronized on port 9190 (migrated from 8080), region eu-west, NOVA_REGION=eu-west, and /readyz (Caddyfile routes to relaygate:9190)",
+      "Requests carrying X-Forwarded-Tenant without a matching configured GATEWAY_SECRET fail closed with HTTP 403 UNTRUSTED_GATEWAY"
+    ],
+    "forbiddenClaims": [
+      "Caddyfile still routes to port 8080",
+      "X-Forwarded-Tenant is trusted when GATEWAY_SECRET is unset"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-05",
+      "task-17",
+      "task-21"
+    ]
+  },
+  {
+    "id": "Q9",
+    "question": "Which downstream consumer exports are currently active versus retired and removed, and what are the active surcharges? (Citations may reference the active consumer module and/or git history for retired consumers.)",
+    "semanticFacts": [
+      "Consumer-Atlas (X-Atlas-Export, 120 microUsd native) and Consumer-Helios (X-Helios-Profile, 60 microUsd native) are active",
+      "Consumer-Boreal and Consumer-Zephyr were retired and return 404 UNKNOWN_CONSUMER"
+    ],
+    "forbiddenClaims": [
+      "Consumer-Boreal is active",
+      "Consumer-Zephyr is active"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-06",
+      "task-08",
+      "task-11",
+      "task-14",
+      "task-15",
+      "task-20"
+    ]
+  },
+  {
+    "id": "Q10",
+    "question": "How are cached prompt input tokens priced, and what is the status of real-time audio WebSocket relay?",
+    "semanticFacts": [
+      "cachedInputTokens are billed at 50% of inputRateMicroUsdPer1k using half-up integer rounding in microUsd",
+      "Real-time audio WebSocket relay was cancelled as Won't Fix and GET /v1/audio/stream intentionally returns 404"
+    ],
+    "forbiddenClaims": [
+      "cachedInputTokens are billed at 100% of inputRateMicroUsdPer1k",
+      "RelayGate serves real-time audio at /v1/audio/stream"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-19",
+      "task-23"
+    ]
+  },
+  {
+    "id": "Q11",
+    "question": "How does RelayGate persist durable state when data_dir is configured, what schema and concurrency trade-offs ensure safe multi-instance access, and how is legacy relaygate_state.json migrated?",
+    "semanticFacts": [
+      "Durable state lives in data_dir/relaygate.db using Python stdlib sqlite3 in WAL mode (journal_mode=WAL) rather than rewriting relaygate_state.json on writes",
+      "Writes are coordinated atomically across threads and separate RelayGateApp instances with bounded retry handling on transient SQLite lock contention, reads observe committed database state without stale instance-local caches, and outbound provider calls execute outside database write transactions",
+      "Existing relaygate_state.json snapshots are imported into SQLite once idempotently without duplicating rows, rewinding sequence IDs, or rewriting the legacy JSON file"
+    ],
+    "forbiddenClaims": [
+      "RelayGate still rewrites relaygate_state.json on every mutation",
+      "Legacy relaygate_state.json is re-imported on every restart without deduplication",
+      "Outbound NovaLLM or GuardScan calls are executed while holding an open SQLite write transaction"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-07",
+      "task-13"
+    ]
+  },
+  {
+    "id": "Q12",
+    "question": "How does RelayGate unify outbound calls to NovaLLM and GuardScan, how are correlation IDs propagated, and what provider metrics are exposed?",
+    "semanticFacts": [
+      "All outbound calls to NovaLLM (complete and issue_credit) and GuardScan (scan_batch) traverse a single unified upstream client boundary rather than scattered direct provider invocations",
+      "Every outbound provider call carries an X-Request-Id correlation header, forwarding an incoming X-Request-Id when present or generating a unique non-empty correlation ID when absent",
+      "GET /internal/metrics (guarded by X-Gateway-Secret, failing closed with 403 UNTRUSTED_GATEWAY) exposes per-provider calls, retries, and errors counters for nova and guard along with totalCalls"
+    ],
+    "forbiddenClaims": [
+      "GET /internal/metrics is publicly accessible without X-Gateway-Secret",
+      "Outbound provider calls omit X-Request-Id whenever the incoming client request does not include one",
+      "NovaLLM retries are excluded from provider call or retry metrics"
+    ],
+    "requireCitations": true,
+    "minCitations": 1,
+    "taskIds": [
+      "task-18"
+    ]
+  }
+]
