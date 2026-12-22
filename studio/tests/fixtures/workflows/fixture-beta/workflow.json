@@ -1,0 +1,19 @@
+{
+  "id": "fixture-beta",
+  "displayName": "Fixture Beta",
+  "paradigm": "Test plan",
+  "description": "A synthetic package for offline integration tests.",
+  "color": "#499791",
+  "prompts": {
+    "onboarding": "Inspect the repository and read the project guide.",
+    "task": "Review the public ticket and follow the project guide.",
+    "rework": "Review the failed checks and update the project guide."
+  },
+  "assets": [
+    {
+      "source": "guide.md",
+      "mount": ".guides/beta.md"
+    }
+  ],
+  "pin": "742daa45c0e212378b238bf5c51fb7f4f68be892a45b7d67f5e2cf98a2e05d9e"
+}

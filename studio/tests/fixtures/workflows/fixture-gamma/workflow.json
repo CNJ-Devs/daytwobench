@@ -1,0 +1,19 @@
+{
+  "id": "fixture-gamma",
+  "displayName": "Fixture Gamma",
+  "paradigm": "Review checklist",
+  "description": "A synthetic package for offline integration tests.",
+  "color": "#6186CC",
+  "prompts": {
+    "onboarding": "Inspect the repository and read the project guide.",
+    "task": "Review the public ticket and follow the project guide.",
+    "rework": "Review the failed checks and update the project guide."
+  },
+  "assets": [
+    {
+      "source": "guide.md",
+      "mount": ".guides/gamma.md"
+    }
+  ],
+  "pin": "ff1d734794d0a6e805f005139a4900b317861cd2a578b2204f6a629e0168b1b0"
+}
