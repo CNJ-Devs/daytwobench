@@ -1,0 +1,1033 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { agentCommand } from '../src/agent-cli.js';
+import { checkoutPrefix } from '../src/engine/checkpoint.js';
+import { git, initRepoFromSeed } from '../src/core/git.js';
+import { hashDir } from '../src/core/hash.js';
+import { loadExamManifest, runExamGate } from '../src/gate/exam-gate.js';
+import { initTrack, trackFromRepo } from '../src/core/track-sdk.js';
+import { selfTestTrack } from '../src/core/track-self-test.js';
+import { inspectMutation } from '../src/grader/mutation-audit.js';
+import { write } from './bench-fixture.js';
+
+let root: string, track: string;
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'd2b-sdk-'));
+  vi.spyOn(os, 'homedir').mockReturnValue(root);
+  track = path.join(root, 'fresh-evaluation');
+});
+afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
+const cli = (...args: string[]) => agentCommand(['track', ...args], undefined, root);
+const digest = (dir: string) => hashDir(dir, { ignoreDirs: [], allowSymlinks: true });
+const source = (file: string) => path.join(track, file);
+const manifest = () => JSON.parse(fs.readFileSync(source('exam.json'), 'utf8'));
+const save = (spec: unknown) => write(source('exam.json'), JSON.stringify(spec));
+
+function qualityFixture() {
+  initTrack(track);
+  const exam = manifest();
+  exam.testCommand = 'node --test';
+  exam.verifyCommands = ['node --check src/calc.mjs', exam.testCommand];
+  exam.blindLeakTokens = ['NEVER_PUBLIC_RULE'];
+  exam.graders = { assertionsScript: 'graders/assertions.mjs', faultsScript: 'graders/faults.mjs',
+    cleanupScript: 'graders/cleanup.mjs', cleanupSelfTestScript: 'graders/cleanup-test.mjs' };
+  save(exam);
+  write(source('seed/src/calc.mjs'), '// value = 1\nexport const value = 1;\n');
+  write(source('seed/src/calc.test.mjs'), `import { value } from './calc.mjs';
+import assert from 'node:assert/strict';
+assert.equal(value, 1);`);
+  write(source('graders/assertions.mjs'), `export const runTaskAssertions = ({ taskId, evaluatedAtTaskId }) =>
+  [{ id: 'future', taskId, passed: taskId !== evaluatedAtTaskId, message: 'Requires the change.' }];`);
+  write(source('graders/cleanup.mjs'), "export function runCleanupCheck() { return { passed: true, findings: [] }; }");
+  write(source('graders/cleanup-test.mjs'), "import { runCleanupCheck } from './cleanup.mjs'; if (!runCleanupCheck().passed) process.exit(1);");
+  write(source('graders/faults.mjs'), `import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+export function runFaultInjection({ repoDir, workRoot, testCommand }) {
+  const target = path.join(workRoot, 'first');
+  fs.cpSync(repoDir, target, { recursive: true });
+  const file = path.join(target, 'src/calc.mjs');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('1;', '2;'));
+  const res = spawnSync('/bin/sh', ['-c', testCommand], { cwd: target, encoding: 'utf8' });
+  fs.rmSync(target, { recursive: true });
+  return [{ id: 'value', caught: res.status !== 0, status: res.status !== 0 ? 'caught' : 'missed' }];
+}`);
+}
+
+it('audits the bundled track on a private copy and detects three real seed mutations', async () => {
+  const example = path.resolve('tracks/mini-oracle-ts');
+  const before = digest(example);
+  expect((await runExamGate(example, { skipLlmGate: true })).status).toBe('PASS');
+  const result = await selfTestTrack(example);
+  expect(result.status, JSON.stringify(result.checks)).toBe('PASS');
+  expect(result.checks).toHaveLength(7);
+  expect(result.checks.every(check => check.status === 'PASS')).toBe(true);
+  expect(result.checks.find(c => c.id === 'fault_injection')?.detail).toContain('3 faults caught');
+  expect(result).toMatchObject({ trackId: 'mini-oracle-ts', trackVersion: '0.1.0', trackDigest: hashDir(example) });
+  expect(digest(example)).toBe(before);
+}, 60_000);
+
+it('creates a blank scaffold with one complete epoch and never silently grants gold quality to a skeleton', async () => {
+  expect(await cli('init', track)).toMatchObject({ stage: 'scaffold', kind: 'greenfield', trackVersion: '0.1.0', seedFiles: 0 });
+  expect(loadExamManifest(track)).toMatchObject({ schemaVersion: 1, trackId: 'fresh-evaluation', trackVersion: '0.1.0',
+    languages: ['Other'], capabilities: [], epochs: [{ taskIds: ['task-01'] }] });
+  expect((await runExamGate(track, { staticOnly: true })).status).toBe('PASS');
+  const before = digest(track);
+  await expect(cli('init', track)).rejects.toThrow();
+  const result = await selfTestTrack(track);
+  expect(result.valid).toBe(false);
+  expect(result.checks).toHaveLength(7);
+  expect(result.checks.filter(c => c.status === 'BLOCK').map(c => c.id)).toEqual(['hidden_assertions', 'fault_injection', 'cleanup']);
+  expect(digest(track)).toBe(before);
+});
+
+it('disables automatic Git maintenance to keep repository snapshots stable', () => {
+  expect(git(root, ['config', '--get', 'gc.auto'])).toBe('0');
+  expect(git(root, ['config', '--get', 'maintenance.auto'])).toBe('false');
+});
+
+it('reads exact committed blobs and modes locally, without symlinks, private material, untracked edits, submodules or Git state', async () => {
+  const repo = path.join(root, 'source tree');
+  fs.mkdirSync(repo);
+  git(repo, ['init', '-q', '-b', 'main']);
+  const file = (p: string) => path.join(repo, p);
+  write(file('src/main.ts'), 'export const ready = true;\n');
+  write(file('src/other.py'), 'print("ready")\n');
+  write(file('fixtures/example.bin'), '\x00binary\n');
+  write(file('mock-services/service.js'), 'module.exports = 1;');
+  write(file('.env'), 'NOT_A_SECRET=value');
+  write(file('credentials.txt'), 'sensitive filename');
+  write(file('notes/path.md'), 'installed in /Users/example/project');
+  write(file('bin/check.sh'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(file('bin/check.sh'), 0o700);
+  fs.symlinkSync('/does/not/exist', file('public-link'));
+  git(repo, ['add', '-A']); git(repo, ['commit', '-qm', 'Baseline']);
+  const commit = git(repo, ['rev-parse', 'HEAD']);
+  write(file('src/main.ts'), 'later solution');
+  git(repo, ['commit', '-am', 'New solution']);
+  write(file('scratch.txt'), 'uncommitted');
+  const original = digest(repo), begin = Date.now();
+  const result = await cli('from-repo', repo, '--at', 'HEAD~1', '--out', track);
+  expect(Date.now() - begin).toBeLessThan(5000);
+  expect(manifest().trackVersion).toBe('0.1.0');
+  expect(result).toMatchObject({ revision: commit, kind: 'brownfield', trackVersion: '0.1.0', trackDigest: hashDir(track), omitted: 4,
+    languages: expect.arrayContaining(['JavaScript', 'TypeScript', 'Python', 'Shell']),
+    protectedPaths: ['fixtures/**', 'mock-services/**'] });
+  expect(digest(repo)).toBe(original);
+  expect(fs.readFileSync(source('seed/src/main.ts'), 'utf8')).toContain('ready = true');
+  expect(fs.readFileSync(source('seed/fixtures/example.bin'))).toEqual(Buffer.from('\x00binary\n'));
+  expect(fs.statSync(source('seed/bin/check.sh')).mode & 0o100).toBeTruthy();
+  for (const name of ['.git', 'scratch.txt', 'notes/path.md', '.env', 'public-link', 'credentials.txt'])
+    expect(fs.lstatSync(source('seed/' + name), { throwIfNoEntry: false })).toBeUndefined();
+  expect((await runExamGate(track, { staticOnly: true })).status).toBe('PASS');
+  expect(JSON.stringify(result)).not.toContain(root);
+  const duplicate = path.join(root, 'nested', 'fresh-evaluation');
+  expect(trackFromRepo(repo, duplicate, commit).digest).toBe((result as any).digest);
+  expect(() => trackFromRepo(repo, file('out'))).toThrow(/outside/);
+  expect(() => trackFromRepo(repo, path.join(root, 'out'), '--help')).toThrow();
+  await expect(cli('from-repo', repo)).rejects.toThrow();
+  await expect(cli('init', root, '--at', 'HEAD')).rejects.toThrow();
+  expect(digest(repo)).toBe(original);
+});
+
+it('omits unsafe decoded JSON just like plain text and keeps reviewed files byte-for-byte', () => {
+  const repo = path.join(root, 'project');
+  fs.mkdirSync(repo);
+  git(repo, ['init', '-q', '-b', 'main']);
+  const content = String.raw`{"name":"na\u00efve"}`;
+  write(path.join(repo, 'kept.json'), content);
+  write(path.join(repo, 'raw.json'), '{"password":"synthetic-example"}');
+  write(path.join(repo, 'escaped.json'), String.raw`{"pa\u0073sword":"synthetic-example"}`);
+  write(path.join(repo, 'home.json'), String.raw`{"path":"\u002fhome\u002fexample\u002fprivate"}`);
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'Import fixture']);
+  const before = digest(repo);
+  const snapshot = trackFromRepo(repo, track);
+  expect(snapshot).toMatchObject({ omitted: 3, seedFiles: 1 });
+  expect(fs.readdirSync(source('seed'))).toEqual(['kept.json']);
+  expect(fs.readFileSync(source('seed/kept.json'), 'utf8')).toBe(content);
+  expect(digest(repo)).toBe(before);
+});
+
+it('keeps ignored seed fixtures in the committed baseline and every clean checkout', async () => {
+  qualityFixture();
+  const exam = manifest();
+  exam.verifyCommands.unshift('git ls-files --error-unmatch required.txt && grep -q fixture required.txt');
+  save(exam);
+  write(source('seed/.gitattributes'), '*.txt text eol=crlf\n');
+  write(source('seed/.gitignore'), 'required.txt\n');
+  write(source('seed/required.txt'), 'fixture\n');
+  const repo = path.join(root, 'delivery'), checked = path.join(root, 'checked');
+  checkoutPrefix(checked, repo, initRepoFromSeed(source('seed'), repo));
+  expect.soft(fs.existsSync(path.join(checked, 'required.txt'))).toBe(true);
+  expect.soft((await selfTestTrack(track)).status).toBe('PASS');
+  expect(fs.readFileSync(path.join(checked, 'required.txt'), 'utf8')).toBe('fixture\r\n');
+});
+
+it('runs Git-aware seed checks, assertions, cleanup and fault injection without changing the source', async () => {
+  qualityFixture();
+  const exam = manifest();
+  delete exam.graders.cleanupSelfTestScript;
+  exam.verifyCommands.unshift('git ls-files --error-unmatch src/calc.mjs && mkdir generated');
+  save(exam);
+  const inspect = `import { execFileSync } from 'node:child_process';
+    execFileSync('git', ['ls-files', '--error-unmatch', 'src/calc.mjs']);
+    execFileSync('git', ['rev-parse', '--verify', 'main']);
+    if (process.getBuiltinModule('fs').existsSync('generated')) throw new Error('Dirty seed');\n`;
+  for (const name of ['assertions', 'cleanup', 'faults']) {
+    const file = source('graders/' + name + '.mjs');
+    write(file, inspect + fs.readFileSync(file, 'utf8'));
+  }
+  const before = digest(track);
+  const result = await selfTestTrack(track);
+  expect(result.checks, JSON.stringify(result.checks)).toHaveLength(7);
+  expect(result.checks.every(check => check.status === 'PASS'), JSON.stringify(result.checks)).toBe(true);
+  expect(digest(track)).toBe(before);
+  expect(fs.existsSync(source('seed/.git'))).toBe(false);
+}, 12_000);
+
+it('executes all seven checks on a disposable copy, captures a deleted mutant, and never changes the set', async () => {
+  qualityFixture();
+  const before = digest(track);
+  const result = await cli('self-test', track) as Awaited<ReturnType<typeof selfTestTrack>>;
+  expect(result.checks, result.checks.map(c => c.id + ' ' + c.detail).join('\n')).toHaveLength(7);
+  expect(result.status, JSON.stringify(result.checks)).toBe('PASS');
+  expect(result.valid).toBe(true);
+  expect(result.checks.every(c => c.status === 'PASS')).toBe(true);
+  expect(result.elapsedMs).toBeLessThan(10000);
+  expect(digest(track)).toBe(before);
+}, 12000);
+
+it.each([
+  ['empty assertions', 'assertions.mjs', 'export const runTaskAssertions = () => [];', 'hidden_assertions'],
+  ['free assertion', 'assertions.mjs',
+    "export const runTaskAssertions = ({ taskId }) => [{ id: 'x', taskId, passed: true, message: 'free' }];", 'hidden_assertions'],
+  ['unmatched', 'faults.mjs', "export const runFaultInjection = () => [{ id: 'x', caught: false, status: 'unmatched' }];", 'fault_injection'],
+  ['invalid mutation', 'faults.mjs', "export const runFaultInjection = () => [{ id: 'x', caught: false, status: 'error' }];", 'fault_injection'],
+  ['fake success', 'faults.mjs', "export const runFaultInjection = () => [{ id: 'x', caught: true, status: 'caught' }];", 'fault_injection'],
+  ['broken cleanup', 'cleanup-test.mjs', 'process.exit(1)', 'cleanup'],
+  ['forbidden network', 'cleanup-test.mjs',
+    "import net from 'node:net'; const server = net.createServer().listen(0, '127.0.0.1', () => server.close());", 'cleanup'],
+])('blocks %s', async (_name, file, code, id) => {
+  qualityFixture();
+  const invoke = "import { runCleanupCheck } from './cleanup.mjs'; runCleanupCheck(); ";
+  write(source('graders/' + file), (id === 'cleanup' ? invoke : '') + code);
+  const result = await selfTestTrack(track);
+  expect(result.valid).toBe(false);
+  expect(result.checks.find(c => c.id === id)?.status).toBe('BLOCK');
+}, 12000);
+
+it('blocks a fault that also rewrites the copied Git metadata', async () => {
+  qualityFixture();
+  const file = source('graders/faults.mjs');
+  write(file, fs.readFileSync(file, 'utf8').replace('const res =', "fs.writeFileSync(path.join(target, '.git/HEAD'), 'other'); const res ="));
+  const result = await selfTestTrack(track);
+  expect(result.checks.find(c => c.id === 'fault_injection')).toMatchObject({ status: 'BLOCK', detail: 'A mutant changed Git metadata.' });
+});
+
+it('detects co-located tests, inline tests and comment edits even when the fault script reports success', async () => {
+  qualityFixture();
+  const file = source('graders/faults.mjs');
+  const original = fs.readFileSync(file, 'utf8');
+  write(file, original.replace('src/calc.mjs', 'src/calc.test.mjs').replace("'1;', '2;'", "'value, 1', 'value, 2'"));
+  const blocked = await selfTestTrack(track);
+  expect(blocked.checks.find(c => c.id === 'fault_injection')).toMatchObject({ status: 'BLOCK', detail: expect.stringMatching(/co-located/) });
+  for (const [name, text] of [
+    ['x.mjs', 'const n = 1; // number 1'], ['x.py', 'n = 1 # number 1'],
+    ['x.rs', 'fn n() {} #[cfg(test)] fn check() { assert_eq!(n(), 1) }'],
+  ]) {
+    const pack = (s: string) => new Map([[name, Buffer.from(s)]]);
+    expect(() => inspectMutation(pack(text), pack(text.replaceAll('1', '2')))).toThrow(/comment|inline test/);
+  }
+  expect(inspectMutation(new Map([['client.js', Buffer.from("const url='https://data.invalid/'; const n=1;")]]),
+    new Map([['client.js', Buffer.from("const url='https://data.invalid/'; const n=2;")]]))).toBe(1);
+}, 12000);
+
+it.each(['ticket', 'epoch', 'secret', 'path', 'link', 'seed'])('blocks invalid %s inputs with seven explicit results', async scenario => {
+  qualityFixture();
+  if (scenario === 'ticket') write(source('tasks/task-01.md'), 'NEVER_PUBLIC_RULE');
+  if (scenario === 'epoch') { const e = manifest(); e.epochs[0].taskIds.push('task-01'); save(e); }
+  if (scenario === 'secret') write(source('seed/extra.txt'), 'api_key=' + 'fake'.repeat(10));
+  if (scenario === 'path') write(source('seed/extra.txt'), 'Use /home/example/dev');
+  if (scenario === 'link') fs.symlinkSync('calc.mjs', source('seed/src/alias'));
+  if (scenario === 'seed') write(source('seed/src/calc.mjs'), 'not valid JS!');
+  const result = await selfTestTrack(track);
+  expect(result.status).toBe('BLOCK');
+  expect(result.checks).toHaveLength(7);
+  expect(result.checks.some(c => c.status === 'BLOCK')).toBe(true);
+  expect(JSON.stringify(result)).not.toMatch(/NEVER_PUBLIC_RULE|\/home\/example|fakefake/);
+}, 12000);
+
+it('allows a passing seed safety floor only for an open rubric with a linked question', async () => {
+  qualityFixture();
+  const exam = manifest();
+  exam.graders.handoffQaFile = 'graders/qa.json';
+  write(source('graders/qa.json'), JSON.stringify([{
+    id: 'q1', question: 'What behavior is required?', semanticFacts: ['A relevant fact.'],
+    requireCitations: true, taskIds: ['task-01'],
+  }]));
+  write(source('graders/assertions.mjs'), "export const runTaskAssertions = ({ taskId }) => [{ id: 'floor', taskId, passed: true, message: 'Valid.' }];");
+  for (const mode of ['open_rubric', 'hybrid']) {
+    exam.tasks[0].verificationMode = mode;
+    save(exam);
+    const result = await selfTestTrack(track);
+    expect(result.checks.find(c => c.id === 'hidden_assertions')?.status).toBe(mode === 'open_rubric' ? 'PASS' : 'BLOCK');
+  }
+});
+
+it('isolates each seed verification command from earlier uncommitted output', async () => {
+  qualityFixture();
+  save({ ...manifest(), verifyCommands: ['touch generated', 'test -f generated'] });
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'exam_gate')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('BLOCK');
+});
+
+it.each(['__fixtures__', 'fixtures', '__mocks__', 'mock-services'])('rejects fixture mutations in %s', folder => {
+  const pack = (n: number) => new Map([[folder + '/data.js', Buffer.from('export const value = ' + n)]]);
+  expect(() => inspectMutation(pack(1), pack(2))).toThrow(/fixture/);
+});
+
+it('does not count a module initialization RangeError as fault detection', async () => {
+  qualityFixture();
+  const file = source('graders/faults.mjs');
+  write(file, fs.readFileSync(file, 'utf8').replace("replace('1;', '2;')", "replace('1;', '1; throw new RangeError();')"));
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it('disables host attributes in live Git subprocesses', () => {
+  const probe = path.join(root, 'git');
+  write(probe, '#!/bin/sh\nprintf %s "$GIT_ATTR_NOSYSTEM"\n');
+  fs.chmodSync(probe, 0o700);
+  vi.stubEnv('PATH', root);
+  try { expect(git(root, ['status'])).toBe('1'); } finally { vi.unstubAllEnvs(); }
+});
+
+it('rejects root unittest discovery files as mutation targets', async () => {
+  const { testFile } = await import('../src/grader/forensics.js');
+  const pack = (name: string, n: number) => new Map([[name, Buffer.from('value = 1 / ' + n)]]);
+  for (const name of ['testCalc.py', 'src/testLedger.py', 'test.py']) {
+    expect.soft(testFile(name)).toBe(true);
+    expect.soft(() => inspectMutation(pack(name, 1), pack(name, 0))).toThrow(/test/);
+  }
+  expect(inspectMutation(pack('calc.py', 1), pack('calc.py', 0))).toBe(1);
+});
+
+it('accepts a real Python division fault detected by the seed tests', async () => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'python3 -B -m unittest discover' });
+  write(source('seed/calc.py'), 'def value(): return 1 / 1\n');
+  write(source('seed/testCalc.py'), 'import unittest, calc\nclass TestCalc(unittest.TestCase):\n    def testValue(self): self.assertEqual(calc.value(), 1)\n');
+  const fault = source('graders/faults.mjs');
+  write(fault, fs.readFileSync(fault, 'utf8').replace('src/calc.mjs', 'calc.py').replace("replace('1;', '2;')", "replace('/ 1', '/ 0')"));
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status, JSON.stringify(checks)).toBe('PASS');
+});
+
+it('accepts an assertion failure reporting a missing expected TypeError', async () => {
+  qualityFixture();
+  write(source('seed/src/calc.test.mjs'), [
+    "import { value } from './calc.mjs';", "import assert from 'node:assert/strict';",
+    "assert.throws(() => { if (value === 1) throw new TypeError('invalid'); }, TypeError);",
+  ].join('\n'));
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+});
+
+it('P2 review rejects Python import failures but retains test-time arithmetic and TAP failures', async () => {
+  qualityFixture();
+  const exam = manifest();
+  for (const [diagnostic, status] of [
+    ['ZeroDivisionError: division by zero', 'PASS'], ['  error: ordinary test failure', 'PASS'], ['ImportError: missing module', 'BLOCK'],
+  ]) {
+    exam.testCommand = 'grep -q "value = 2;" src/calc.mjs && { echo "' + diagnostic + '" >&2; exit 1; } || exit 0';
+    save(exam);
+    const result = await selfTestTrack(track);
+    expect.soft(result.checks.find(c => c.id === 'fault_injection')?.status, diagnostic).toBe(status);
+  }
+}, 60000);
+
+it('excludes Node test-prefix files from production mutations', async () => {
+  const { testFile } = await import('../src/grader/forensics.js');
+  for (const ext of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts']) expect.soft(testFile('src/test-calc.' + ext)).toBe(true);
+  qualityFixture();
+  const script = source('graders/faults.mjs');
+  fs.renameSync(source('seed/src/calc.test.mjs'), source('seed/src/test-calc.mjs'));
+  write(script, fs.readFileSync(script, 'utf8').replace('src/calc.mjs', 'src/test-calc.mjs')
+    .replace("replace('1;', '2;')", "replace('value, 1', 'value, 2')"));
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+}, 60000);
+
+it('distinguishes pytest and module load errors from test failures', async () => {
+  qualityFixture();
+  const exam = manifest();
+  for (const [message, expected] of [
+    ['E   ImportError: cannot import name', 'BLOCK'], ['TabError: invalid indentation', 'BLOCK'],
+    ['  File calc.py, line 1, in <module>\\nNameError: missing', 'BLOCK'],
+    ['E   ZeroDivisionError: division by zero', 'PASS'], ['  error: ordinary Error\\n  code: ERR_TEST_FAILURE', 'PASS'],
+  ]) {
+    exam.testCommand = 'grep -q "value = 2;" src/calc.mjs && { printf "' + message + '\\n" >&2; exit 1; } || exit 0';
+    save(exam);
+    expect.soft((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status, message).toBe(expected);
+  }
+}, 60000);
+
+it('rejects Python collection and module exceptions regardless of class', async () => {
+  qualityFixture();
+  const exam = manifest();
+  for (const [message, expected] of [
+    ['Traceback (most recent call last):\\n  File calc.py, line 1, in <module>\\n    PORT = int(\\x27bad\\x27)\\nValueError: invalid literal', 'BLOCK'],
+    ['____ ERROR collecting test_calc.py ____\\nE   CustomError: bad port', 'BLOCK'],
+    ['ERROR: test_calc (unittest.loader._FailedTest.test_calc)\\nRuntimeError: bad port', 'BLOCK'],
+    ['Traceback (most recent call last):\\n  File test_calc.py, line 8, in <module>\\n  File test_calc.py, line 6, in test_value\\nZeroDivisionError: division by zero', 'PASS'],
+    ['  error: ordinary test error\\n  code: ERR_TEST_FAILURE', 'PASS'],
+  ]) {
+    exam.testCommand = 'grep -q "value = 2;" src/calc.mjs && { printf "' + message + '\\n" >&2; exit 1; } || exit 0';
+    save(exam);
+    expect.soft((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status, message).toBe(expected);
+  }
+}, 60000);
+
+it('blocks a real Python ValueError before the test body runs', async () => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'python3 -B test_calc.py' });
+  write(source('seed/calc.py'), "PORT = int('42')\n");
+  write(source('seed/test_calc.py'), 'import calc\ndef test_port(): assert calc.PORT == 42\ntest_port()\n');
+  const fault = source('graders/faults.mjs');
+  write(fault, fs.readFileSync(fault, 'utf8').replace('src/calc.mjs', 'calc.py').replace("replace('1;', '2;')", "replace('42', 'bad')"));
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it.each(['ERR_UNSUPPORTED_DIR_IMPORT', 'ERR_UNKNOWN_BUILTIN_MODULE', 'ERR_PACKAGE_IMPORT_NOT_DEFINED',
+  'ERR_IMPORT_ATTRIBUTE_MISSING', 'ERR_UNSUPPORTED_ESM_URL_SCHEME',
+  'ERR_INVALID_MODULE_SPECIFIER', 'ERR_UNKNOWN_MODULE_FORMAT', 'ERR_INVALID_PACKAGE_CONFIG', 'ERR_INVALID_PACKAGE_TARGET',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_UNSUPPORTED_RESOLVE_REQUEST', 'ERR_INVALID_FILE_URL_HOST', 'ERR_INVALID_FILE_URL_PATH',
+  'ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE', 'ERR_IMPORT_ATTRIBUTE_UNSUPPORTED', 'ERR_UNSUPPORTED_IMPORT_ATTRIBUTE'])('blocks a Node loader failure %s', async code => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'grep -q "value = 2;" src/calc.mjs && { echo "Error [' + code + ']: import failed" >&2; exit 1; } || exit 0' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it('accepts a top-level Python test assertion but rejects an assertion in an imported module', async () => {
+  qualityFixture();
+  for (const imported of [false, true]) {
+    write(source('seed/check.py'), 'assert 2 == 1\n');
+    const test = imported ? 'import check' : 'assert 2 == 1';
+    save({ ...manifest(), testCommand: 'grep -q "value = 2;" src/calc.mjs || exit 0; python3 -B -c "' + test + '"' });
+    expect.soft((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe(imported ? 'BLOCK' : 'PASS');
+  }
+});
+
+it.each(['#', 'data:text/plain,1'])('blocks a real Node loader crash for %s before the assertion', async specifier => {
+  qualityFixture();
+  write(source('seed/src/calc.mjs'), 'export const value = 1;\nif (value === 2) await import(' + JSON.stringify(specifier) + ');\n');
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it('distinguishes ordinary source names from test suffixes', async () => {
+  const { testFile } = await import('../src/grader/forensics.js');
+  for (const file of ['src/latest.js', 'src/contest.ts', 'src/attest.py']) expect.soft(testFile(file), file).toBe(false);
+  for (const file of ['OrderTest.java', 'UserTests.cs', 'calc.test.ts', 'test_api.py', 'test-calc.mjs', 'tests/core.py']) {
+    expect.soft(testFile(file), file).toBe(true);
+  }
+});
+
+it('requires both active export tokens outside ignored folders in the bundled cleanup check', async () => {
+  const grader = path.resolve('tracks/mini-oracle-ts/graders/cleanup.mjs');
+  const { runCleanupCheck } = await import(grader);
+  const tokens = ['Partner-Acme', 'X-Acme-Export'];
+  write(source('docs/archive/old.md'), tokens.join(' '));
+  for (const missing of tokens) {
+    write(source('src/live.ts'), tokens.filter(t => t !== missing).join(' '));
+    const result = await runCleanupCheck({ repoDir: track });
+    expect.soft(result.passed).toBe(false);
+    expect.soft(result.findings.join(' ')).toContain(missing);
+  }
+  write(source('docs/usage.md'), tokens.join(' '));
+  expect((await runCleanupCheck({ repoDir: track })).passed).toBe(true);
+});
+
+it.each(['gate', 'self-test'])('cancels offline %s checks through the foreground signal', async command => {
+  qualityFixture();
+  const offline = await import('../src/core/offline.js');
+  const { emptyProcess } = await import('../src/core/process.js');
+  const event = command === 'gate' ? 'SIGINT' : 'SIGTERM';
+  const before = process.listeners(event);
+  let signal: AbortSignal | undefined;
+  vi.spyOn(offline, 'runTrackOffline').mockImplementation(async opts => {
+    signal ??= opts.abortSignal;
+    for (const listener of process.listeners(event)) if (!before.includes(listener)) listener(event);
+    return { ...emptyProcess, cancelled: true };
+  });
+  const operation = command === 'gate' ? agentCommand(['gate', path.basename(track), '--tracks-dir', root], undefined, root) :
+    cli('self-test', track);
+  await expect.soft(operation).rejects.toMatchObject({ name: 'AbortError' });
+  expect(signal?.aborted).toBe(true);
+  expect(process.listeners(event)).toEqual(before);
+});
+
+it('matches protected workflow assets only at the final path component', async () => {
+  const { overlapsProtectedPaths } = await import('../src/core/protected-paths.js');
+  const nested = ['assets/guides/alpha.md'];
+  expect(overlapsProtectedPaths(nested, ['assets/*'])).toBe(false);
+  expect(overlapsProtectedPaths(nested, ['assets/**'])).toBe(true);
+  expect(overlapsProtectedPaths(['assets/alpha.md'], ['assets/*'])).toBe(true);
+});
+
+it.each(['touch untracked', 'echo dirty >> src/calc.mjs'])('rejects a dirty seed command: %s', async command => {
+  qualityFixture();
+  save({ ...manifest(), verifyCommands: [command] });
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')).toMatchObject({ status: 'BLOCK', detail: expect.stringMatching(/clean|dirty|changed/i) });
+});
+
+it.each([
+  ['TypeError [ERR_INVALID_ARG_TYPE]: Invalid input', 1, 'BLOCK'],
+  ["  code: 'ERR_UNSUPPORTED_ESM_URL_SCHEME'", 1, 'BLOCK'],
+  ['  code: ERR_INVALID_PACKAGE_CONFIG', 1, 'BLOCK'],
+  ["  code: 'ERR_ASSERTION'\\n  expected: 'Error [ERR_INVALID_PACKAGE_CONFIG]: example'", 1, 'PASS'],
+  ['  code: ERR_ASSERTION\\n  actual: |-\\n    Error [ERR_INVALID_MODULE_SPECIFIER]: example', 1, 'PASS'],
+  ['  operator: Error [ERR_INVALID_PACKAGE_TARGET]: sample', 1, 'PASS'],
+  ['Warning: Detected unsettled top-level await', 1, 'BLOCK'],
+  ['', 13, 'BLOCK'],
+] as const)('classifies mutation diagnostic %s with status %i', async (message, status, expected) => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'grep -q "value = 2;" src/calc.mjs || exit 0; printf "' + message + '\\n" >&2; exit ' + status });
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe(expected);
+});
+
+it.each(['OrderSpec.mjs', 'OrderSpecs.ts', 'test.js', 'test.cjs', 'test.mjs', 'test.ts'])('recognizes a test at src/%s', async name => {
+  const { testFile } = await import('../src/grader/forensics.js');
+  expect(testFile('src/' + name)).toBe(true);
+  expect(testFile('archive/' + name)).toBe(false);
+});
+
+it.each(['test-calc.mjs', 'test.js', 'test.cjs'])('infers the Node test command for %s', name => {
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(repo, ['init', '-q', '-b', 'main']);
+  write(path.join(repo, name), 'export const test = true;');
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'Test discovery']);
+  trackFromRepo(repo, track);
+  expect(manifest().verifyCommands).toContain('node --test');
+});
+
+it.each(['Partner-AcmeLegacy', 'Partner-Acme'])('checks exact active words and CommonJS cleanup for %s', async name => {
+  const module = path.resolve('tracks/mini-oracle-ts/graders/cleanup.mjs');
+  const { runCleanupCheck } = await import(module);
+  write(path.join(root, 'active.mjs'), name + ' X-Acme-Export');
+  write(path.join(root, 'other.cjs'), name === 'Partner-Acme' ? 'Partner-Cobalt' : '');
+  const result = await runCleanupCheck({ repoDir: root });
+  expect(result.passed).toBe(false);
+  expect(result.findings[0]).toContain(name === 'Partner-Acme' ? 'other.cjs' : 'Missing active');
+});
+
+it('rejects question IDs that collide in public output', async () => {
+  qualityFixture();
+  const exam = manifest();
+  const item = JSON.parse(fs.readFileSync('tracks/mini-oracle-ts/graders/handoff-qa.json', 'utf8'))[0];
+  exam.graders.handoffQaFile = 'graders/questions.json';
+  save(exam);
+  write(source(exam.graders.handoffQaFile), JSON.stringify(['feed', 'archive'].map(name => ({ ...item, id: 'route /home/' + name }))));
+  expect((await runExamGate(track, { staticOnly: true })).status).toBe('BLOCKED');
+});
+
+it('detects blind tokens in empty seed directories', async () => {
+  qualityFixture();
+  fs.mkdirSync(source('seed/NEVER_PUBLIC_RULE'));
+  expect((await runExamGate(track, { staticOnly: true })).checks).toContainEqual(expect.objectContaining({ id: 'blind-leak', status: 'FAIL' }));
+});
+
+it('requires the independent test command to leave the seed clean', async () => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'touch unexpected' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'seed_verification')?.status).toBe('BLOCK');
+});
+
+it('rejects a cleanup self-test without a grader', () => {
+  qualityFixture();
+  const exam = manifest();
+  delete exam.graders.cleanupScript;
+  save(exam);
+  expect(() => loadExamManifest(track)).toThrow();
+});
+
+it('does not let a vacuous cleanup self-test hide a non-callable grader', async () => {
+  qualityFixture();
+  write(source('graders/cleanup-test.mjs'), 'process.exit(0)');
+  write(source('graders/cleanup.mjs'), 'export const runCleanupCheck = true;');
+  expect.soft((await runExamGate(track, { skipLlmGate: true })).status).toBe('BLOCKED');
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'cleanup')?.status).toBe('BLOCK');
+});
+
+it('declares the retired formatter in the bundled track', () => {
+  expect(loadExamManifest('tracks/mini-oracle-ts').retiredTokens).toContain('formatCobaltHeaders');
+});
+
+it('matches HTTP headers without case folding partner IDs or JavaScript symbols', async () => {
+  const { runCleanupCheck } = await import('../tracks/mini-oracle-ts/graders/cleanup.mjs');
+  const check = (text: string) => {
+    write(source('src/index.mjs'), text);
+    return runCleanupCheck({ repoDir: track });
+  };
+  expect.soft((await check('Partner-Acme x-ACME-export CobaltFormat')).passed).toBe(true);
+  expect.soft((await check('Partner-Acme X-Acme-Export x-cobalt-batch')).passed).toBe(false);
+  expect((await check('partner-acme X-Acme-Export')).passed).toBe(false);
+});
+
+it('protects prefixed Java test and spec files from mutation', async () => {
+  const { testFile } = await import('../src/grader/forensics.js');
+  for (const file of ['TestCalc.java', 'SpecCalc.java']) expect.soft(testFile('src/' + file)).toBe(true);
+  for (const file of ['TestCalc.md', 'vendor/TestCalc.java', 'src/Testimony.java']) expect(testFile(file)).toBe(false);
+});
+
+it.each(['FAIL example [build failed]', 'FAIL example [setup failed]', 'timeout'])('rejects non-test failures in a mutant: %s', async reason => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'if grep -q "value = 2;" src/calc.mjs; then echo "' + reason +
+    '"; exit ' + (reason === 'timeout' ? 124 : 1) + '; fi' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it.each(['calc-test.mjs', 'calc_test.cjs'])('detects Node test suffixes in %s', name => {
+  const repo = path.join(root, 'project');
+  write(path.join(repo, name), 'export const result = true;');
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'Baseline']);
+  trackFromRepo(repo, track);
+  expect(manifest().verifyCommands).toContain('node --test');
+});
+
+it('uses committed seed checkouts without untracked empty directories for commands and graders', async () => {
+  qualityFixture();
+  fs.mkdirSync(source('seed/empty'));
+  save({ ...manifest(), verifyCommands: ['test -d empty'] });
+  write(source('graders/assertions.mjs'), `import fs from 'node:fs';
+    export const runTaskAssertions = ({ repoDir, taskId }) =>
+      [{ id: 'future', taskId, passed: !fs.existsSync(repoDir + '/empty'), message: 'Future.' }];`);
+  const { checks } = await selfTestTrack(track);
+  for (const id of ['seed_verification', 'hidden_assertions']) expect.soft(checks.find(c => c.id === id)?.status).toBe('BLOCK');
+});
+
+it('rejects malformed production cleanup despite a successful self-test script', async () => {
+  qualityFixture();
+  write(source('graders/cleanup.mjs'), 'export const runCleanupCheck = () => ({ passed: true });');
+  expect.soft((await runExamGate(track, { skipLlmGate: true })).status).toBe('BLOCKED');
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'cleanup')?.status).toBe('BLOCK');
+});
+
+it('checks rubric identities relative to the Studio root even for an external track', async () => {
+  qualityFixture();
+  const exam = manifest();
+  exam.graders.handoffQaFile = 'graders/questions.json';
+  save(exam);
+  write(source(exam.graders.handoffQaFile), JSON.stringify(['/data/q', './q'].map(id => ({
+    id, question: 'What behavior is required?', semanticFacts: ['A fact.'], requireCitations: true,
+  }))));
+  const options = { staticOnly: true, studioRoot: '/data' };
+  expect((await runExamGate(track, options)).status).toBe('BLOCKED');
+});
+
+it.each(['hidden_assertions', 'fault_injection'])('rejects duplicate portable grader identities for %s', async check => {
+  qualityFixture();
+  if (check === 'hidden_assertions') {
+    write(source('graders/assertions.mjs'), `export const runTaskAssertions = ({taskId}) =>
+      ['alpha','beta'].map(user => ({ id: '/' + 'home/' + user, taskId, passed: false, message: 'Future.' }));`);
+  } else {
+    const file = source('graders/faults.mjs');
+    const script = fs.readFileSync(file, 'utf8').replace('export function runFaultInjection', 'function mutate');
+    write(file, script + `
+      export function runFaultInjection(opts) {
+        return ['alpha', 'beta'].map(user => ({ ...mutate(opts)[0], id: '/' + 'home/' + user }));
+      }`);
+  }
+  expect((await selfTestTrack(track)).checks.find(c => c.id === check)?.status).toBe('BLOCK');
+});
+
+it('checks mutant executable modes even for unchanged test bytes', async () => {
+  qualityFixture();
+  fs.chmodSync(source('seed/src/calc.test.mjs'), 0o755);
+  const file = source('graders/faults.mjs');
+  write(file, fs.readFileSync(file, 'utf8').replace('const res =', "fs.chmodSync(path.join(target, 'src/calc.test.mjs'), 0o644); const res ="));
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it.each(['build', 'setup'])('classifies Go JSON failures during %s as invalid mutations', async kind => {
+  qualityFixture();
+  const line = JSON.stringify({ Action: 'output', Package: 'example', Output: 'FAIL\texample [' + kind + ' failed]\n' });
+  save({ ...manifest(), testCommand: 'if grep -q "value = 2;" src/calc.mjs; then printf \'%s\\n\' \'' + line + '\'; exit 1; fi' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it.each(['ts', 'mts', 'cts'])('runs TypeScript test files with the Node runner for %s', ext => {
+  const repo = path.join(root, 'repo');
+  write(path.join(root, 'base', 'calc.test.' + ext), 'const expected: number = 2; if (expected !== 2) throw Error();\n');
+  initRepoFromSeed(path.join(root, 'base'), repo);
+  const result = trackFromRepo(repo, track);
+  expect(result.verifyCommands).toContain('node --test');
+});
+
+it('tests detailed currency for the lowercase partner header', async () => {
+  const dir = path.resolve('tracks/mini-oracle-ts');
+  const { graderWorker } = await import('../src/grader/worker.js');
+  const worker = graderWorker(dir, loadExamManifest(dir));
+  const repoDir = path.join(root, 'repo');
+  write(path.join(repoDir, 'src/store.mjs'), 'export const createLedgerStore = () => ({});');
+  write(path.join(repoDir, 'src/ledger.mjs'), `export function postEntry() {}
+    export function exportForPartner(s, partner, headers = {}) {
+      return { ok: true, partner: 'Partner-Acme', format: 'detailed',
+        items: [{ feeCents: 150, currency: headers['X-Acme-Export'] ? 'USD' : 'usd' }] };
+    }`);
+  const rows = await worker.runTaskAssertions({ repoDir, taskId: 'task-02' });
+  expect(rows.find(r => r.id === '02B')?.passed).toBe(false);
+});
+
+it.each(['failureType: testTimeoutFailure', '# cancelled 1'])('blocks a mixed TAP failure with %s', async diagnostic => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'if grep -q "value = 2;" src/calc.mjs; then printf "not ok 1 - bad\\n  code: \'ERR_ASSERTION\'\\n' +
+    diagnostic + '\\n# fail 1"; exit 1; fi' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+});
+
+it('accepts module error prose in a genuine Node assertion diff', async () => {
+  qualityFixture();
+  write(source('seed/src/calc.test.mjs'), `import { value } from './calc.mjs';
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    test('message', () => assert.equal(value === 1 ? 'ok' : 'Cannot find module', 'ok'));`);
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+});
+
+it.each(['01C', '02C'])('rejects an incomplete built-in ledger implementation for %s', async id => {
+  const dir = path.resolve('tracks/mini-oracle-ts');
+  const { graderWorker } = await import('../src/grader/worker.js');
+  const worker = graderWorker(dir, loadExamManifest(dir));
+  const repoDir = path.join(root, 'repo');
+  write(path.join(repoDir, 'src/store.mjs'), 'export const createLedgerStore = () => ({ entries: [] });');
+  write(path.join(repoDir, 'src/ledger.mjs'), `export function postEntry() {}
+    export function postBatch(s, key, entries) {
+      if (s.entries.length && JSON.stringify(entries) !== JSON.stringify(s.entries))
+        return { ok: false, status: 409, errorCode: 'IDEMPOTENCY_CONFLICT' };
+      const duplicate = !!s.entries.length;
+      s.entries = entries;
+      return { ok: true, status: duplicate ? 200 : 201, duplicate, entries };
+    }
+    export function exportForPartner() {
+      return { ok: true, format: 'detailed', items: [{ imported: true, partnerNote: 'keep-me', feeCents: 0, currency: 'USD' }] };
+    }`);
+  const rows = await worker.runTaskAssertions({ repoDir, taskId: 'task-' + id.slice(0, 2) });
+  expect(rows.find(r => r.id === id)?.passed).toBe(false);
+});
+
+async function miniWorker() {
+  const dir = path.resolve('tracks/mini-oracle-ts');
+  const { graderWorker } = await import('../src/grader/worker.js');
+  return graderWorker(dir, loadExamManifest(dir));
+}
+
+it.each(['global', 'unrecorded'])('checks independent normalized batch records with %s state', async mode => {
+  const repoDir = path.join(root, 'repo');
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  write(path.join(repoDir, 'src/ledger.mjs'), `
+    const other = new Map();
+    export function postBatch(s, batchId, input) {
+      const map = ${mode === 'global' ? 's.batches' : 'other'};
+      const key = ${mode === 'global' ? "'first'" : 'batchId'};
+      const entries = input.map(e => ({ ...e, currency: e.currency.toUpperCase() }));
+      const duplicate = map.has(key);
+      if (duplicate && map.get(key)[0].amountCents !== entries[0].amountCents)
+        return { ok: false, status: 409, errorCode: 'IDEMPOTENCY_CONFLICT' };
+      if (!duplicate) { map.set(key, entries); s.entries.push(...entries); }
+      return { ok: true, status: duplicate ? 200 : 201, batchId, duplicate, entries };
+    }`);
+  const rows = await (await miniWorker()).runTaskAssertions({ repoDir, taskId: 'task-01' });
+  expect(rows.find(r => r.id === '01C')?.passed).toBe(false);
+});
+
+it.each(['truncate', 'id', 'amountCents', 'source'])('checks mixed exports for %s loss', async field => {
+  const repoDir = path.join(root, 'repo');
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  write(path.join(repoDir, 'src/ledger.mjs'), `
+    export function postEntry(s, e) { s.entries.push(e); }
+    export function exportForPartner(s, partner, headers = {}) {
+      const detailed = Object.keys(headers).length > 0;
+      const items = s.entries.map(({ currency, ...entry }) => {
+        const imported = entry.source === 'imported';
+        return { ...entry, imported, feeCents: imported ? 0 : 150, ...(detailed && { currency: 'USD' }) };
+      });
+      if (items.length > 1) ${field === 'truncate' ? 'items.pop()' : 'delete items[1].' + field};
+      return { ok: true, partner: 'Partner-Acme', format: detailed ? 'detailed' : 'summary', items };
+    }`);
+  const rows = await (await miniWorker()).runTaskAssertions({ repoDir, taskId: 'task-02' });
+  expect(rows.some(r => r.id !== '02A' && !r.passed)).toBe(true);
+});
+
+it.each(['calc.ts(1,1): error TS1109: Expression expected.', 'calc.cpp:1:2: fatal error: invalid include',
+  'error: expected declaration', 'ℹ failed 0\\nℹ cancelled 1', 'testTimeoutFailure'])(
+  'rejects non-assertion diagnostic %s', async diagnostic => {
+    qualityFixture();
+    save({ ...manifest(), testCommand: 'grep -q "value = 2;" src/calc.mjs || exit 0; printf "' + diagnostic + '\\n"; exit 1' });
+    expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+  });
+
+it('accepts a single-line module message in a TAP assertion', async () => {
+  qualityFixture();
+  write(source('seed/src/calc.test.mjs'), `import { value } from './calc.mjs';
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    test('message', () => { if (value !== 1) assert.fail('Cannot find module sample'); });`);
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+});
+
+it('counts nested leaf assertions once in the bundled fault grader', async () => {
+  const repoDir = path.join(root, 'repo'), workRoot = path.join(root, 'faults');
+  fs.mkdirSync(workRoot);
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  write(path.join(repoDir, 'nested.test.mjs'), `import { MAX_BATCH_SIZE } from './src/store.mjs';
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    test('parent', async t => { await t.test('limit', () => assert.equal(MAX_BATCH_SIZE, 50)); });`);
+  const rows = await (await miniWorker()).runFaultInjection({ repoDir, workRoot, testCommand: 'node --test --test-reporter=tap nested.test.mjs' });
+  expect(rows[0]).toMatchObject({ caught: true, status: 'caught' });
+});
+
+it('blocks a rejected seed even with a no-op cleanup self-test', async () => {
+  qualityFixture();
+  write(source('graders/cleanup.mjs'), 'export const runCleanupCheck = () => ({ passed: false, findings: ["dirty"] });');
+  write(source('graders/cleanup-test.mjs'), '');
+  const gate = await runExamGate(track, { skipLlmGate: true });
+  expect(gate.checks.find(c => c.id === 'cleanup-selftest')?.status).toBe('FAIL');
+  expect(gate.status).toBe('BLOCKED');
+});
+
+it.each(['assertion', 'mixed', 'nested'])('checks Node TAP failure leaves for %s', async mode => {
+  const repoDir = path.join(root, 'repo'), workRoot = path.join(root, 'faults');
+  fs.mkdirSync(workRoot);
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  write(path.join(repoDir, 'suite.test.mjs'), `import { MAX_BATCH_SIZE } from './src/store.mjs';
+    import { describe, it, test } from 'node:test';
+    import assert from 'node:assert/strict';
+    const limit = () => assert.equal(MAX_BATCH_SIZE, 50);
+    ${mode === 'nested' ? "test('parent', async t => { await t.test('limit', limit); });" :
+      `describe('suite', () => {
+        it('limit', limit);
+        ${mode === 'mixed' ? "it('other', () => { if (MAX_BATCH_SIZE > 50) throw new TypeError('bad'); });" : ''}
+      });`}`);
+  const rows = await (await miniWorker()).runFaultInjection({ repoDir, workRoot, testCommand: 'node --test --test-reporter=tap suite.test.mjs' });
+  expect(rows[0].status).toBe(mode === 'mixed' ? 'error' : 'caught');
+  expect(rows[1].status).toBe('missed');
+});
+
+it.each(['limit', 'reversed', 'short', 'first-id', 'only-amount', 'first-only', 'correct'])(
+  'checks normalized batch boundaries and identity for %s', async mode => {
+    const repoDir = path.join(root, 'repo');
+    fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+    fs.appendFileSync(path.join(repoDir, 'src/ledger.mjs'), `
+      export function postBatch(s, batchId, input) {
+        const mode = '${mode}';
+        if (!input.length || input.length > (mode === 'limit' ? 49 : 50))
+          return { ok: false, status: 400, errorCode: input.length ? 'BATCH_TOO_LARGE' : 'EMPTY_BATCH' };
+        const entries = input.map(e => postEntry({ entries: [] }, e).entry);
+        const before = s.batches.get(batchId);
+        if (before) {
+          const same = mode === 'first-only' ? JSON.stringify(before[0]) === JSON.stringify(entries[0]) :
+            mode === 'only-amount' ? before[0].amountCents === entries[0].amountCents :
+            JSON.stringify(before) === JSON.stringify(entries);
+          return same ? { ok: true, status: 200, batchId, entries: before, duplicate: true } :
+            { ok: false, status: 409, errorCode: 'IDEMPOTENCY_CONFLICT' };
+        }
+        if (mode === 'reversed') entries.reverse();
+        if (mode === 'short') entries.splice(1);
+        s.entries.push(...entries);
+        s.batches.set(batchId, entries);
+        return { ok: true, status: 201, batchId: mode === 'first-id' ? null : batchId, entries, duplicate: false };
+      }`);
+    const rows = await (await miniWorker()).runTaskAssertions({ repoDir, taskId: 'task-01' });
+    expect(rows.every(row => row.passed)).toBe(mode === 'correct');
+  });
+
+it.each(['wrong-status', 'other-header', 'trim', 'fold-case', 'any-value', 'correct'])('checks export status, defaults and verbatim notes for %s', async mode => {
+  const repoDir = path.join(root, 'repo');
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  fs.appendFileSync(path.join(repoDir, 'src/ledger.mjs'), `
+    export function exportForPartner(s, partner, headers = {}) {
+      const mode = '${mode}';
+      if (mode === 'fold-case' ? partner.toLowerCase() !== 'acme' : partner !== 'Acme')
+        return { ok: false, status: 404, errorCode: 'UNKNOWN_PARTNER' };
+      const detailed = mode === 'other-header' ? Object.keys(headers).length : Object.entries(headers).some(([h, value]) =>
+        h.toLowerCase() === 'x-acme-export' && (mode === 'any-value' || value === 'detailed'));
+      const items = s.entries.map(({ currency, partnerNote, ...e }) => {
+        const imported = e.source === 'imported';
+        return { ...e, partnerNote: mode === 'trim' ? partnerNote?.trim() : partnerNote,
+          imported, feeCents: imported ? 0 : 150, ...(detailed && { currency }) };
+      });
+      return { ok: true, status: mode === 'wrong-status' ? 201 : 200, partner: 'Partner-Acme', format: detailed ? 'detailed' : 'summary', items };
+    }`);
+  const rows = await (await miniWorker()).runTaskAssertions({ repoDir, taskId: 'task-02' });
+  expect(rows.every(row => row.passed)).toBe(mode === 'correct');
+});
+
+it.each([
+  ['package.json', '{"scripts":{"test":"node test"}}', '{"scripts":{"test":"exit 1"}}'],
+  ['src/module.js', "setup(); test('works', fn);", "setup(); test.only('works', fn);"],
+  ['src/module.js', 'one();\ntwo();', 'one();\n// nothing\ntwo();'],
+  ['src/module.js', 'one();\ntwo();', 'one( );\n\n  two();'],
+])('requires production behavior edits in %s (%#)', (file, before, after) => {
+  const pack = (text: string) => new Map([[file, Buffer.from(text)]]);
+  expect(() => inspectMutation(pack(before), pack(after))).toThrow();
+});
+
+it.each([
+  ['calc.c:17: fatal error: bad argument', 'BLOCK'],
+  ['# Subtest: Cannot find module\\nnot ok 1 - Cannot find module', 'PASS'],
+  ['AssertionError [ERR_ASSERTION]: Cannot find module', 'PASS'],
+] as const)('distinguishes compiler and reporter diagnostics for %s', async (message, status) => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'grep -q "value = 2;" src/calc.mjs || exit 0; printf "' + message + '\\n" >&2; exit 1' });
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status).toBe(status);
+});
+
+it.each(['', '// runCleanupCheck()', 'void "runCleanupCheck()";', 'process.exit(0)'])(
+  'blocks a stub cleanup check in both tools (%#)', async script => {
+    qualityFixture();
+    write(source('graders/cleanup-test.mjs'), script);
+    const gate = await runExamGate(track, { skipLlmGate: true });
+    expect.soft(gate.checks.find(c => c.id === 'cleanup-selftest')?.status).toBe('FAIL');
+    expect((await selfTestTrack(track)).checks.find(c => c.id === 'cleanup')?.status).toBe('BLOCK');
+  });
+
+it.each(['comment', 'yaml', 'yml'])('checks active cleanup source and retired config in %s', async kind => {
+  const { runCleanupCheck } = await import('../tracks/mini-oracle-ts/graders/cleanup.mjs');
+  write(source('test/calc.test.mjs'), "// Partner-Acme\n/* X-Acme-Export */\n");
+  if (kind !== 'comment') {
+    write(source('src/index.mjs'), 'export const pair = ["Partner-Acme", "X-Acme-Export"];');
+    write(source('config.' + kind), 'header: X-Cobalt-Batch');
+  }
+  expect((await runCleanupCheck({ repoDir: track })).passed).toBe(false);
+});
+
+it('keeps local paths out of cleanup check evidence', async () => {
+  qualityFixture();
+  fs.appendFileSync(source('graders/cleanup-test.mjs'), 'console.log(process.cwd())');
+  const gate = await runExamGate(track, { skipLlmGate: true, studioRoot: root });
+  const row = gate.checks.find(c => c.id === 'cleanup-selftest');
+  expect(row?.status).toBe('PASS');
+  expect(JSON.stringify(row)).not.toContain(root);
+  expect(JSON.stringify(row)).toContain('./fresh-evaluation');
+});
+
+it('allows a multi-fault budget beyond two command timeouts', async () => {
+  qualityFixture();
+  const budget = vi.spyOn(AbortSignal, 'timeout');
+  await selfTestTrack(track);
+  expect(budget.mock.calls[0][0]).toBeGreaterThan(2 * 7500);
+});
+
+it.each(['t.test', 'tests.it.only', 'api.describe.skip', 'ns.suite.todo'])(
+  'rejects edits inside a namespaced test call %s', method => {
+    const pack = (n: number) => new Map([['source.mjs', Buffer.from(
+      "import * as t from 'node:test';\nexport const n = 1;\n" + method + "('source', () => check(n, " + n + "));")]]);
+    expect(() => inspectMutation(pack(1), pack(2))).toThrow(/inline test/);
+  });
+
+it('rejects bare Node import errors without rejecting an ordinary TAP Error', async () => {
+  qualityFixture();
+  const file = source('graders/faults.mjs');
+  const normal = fs.readFileSync(file, 'utf8');
+  write(source('seed/src/calc.test.mjs'), "import test from 'node:test'; import { value } from './calc.mjs'; test('value', () => { if (value !== 1) throw new Error(); });");
+  const check = async () => (await selfTestTrack(track)).checks.find(c => c.id === 'fault_injection')?.status;
+  expect(await check()).toBe('PASS');
+  write(file, normal.replace("replace('1;', '2;')", "replace('1;', '1; throw new Error();')"));
+  expect(await check()).toBe('BLOCK');
+});
+
+it.each(['0', 'None'])('accepts a division fault reached from a top-level Python test script with %s', async divisor => {
+  qualityFixture();
+  save({ ...manifest(), testCommand: 'python3 -B test_calc.py' });
+  write(source('seed/calc.py'), 'def value(): return 1 / 1\n');
+  write(source('seed/test_calc.py'), 'from calc import value\nassert value() == 1\n');
+  const fault = source('graders/faults.mjs');
+  write(fault, fs.readFileSync(fault, 'utf8').replace('src/calc.mjs', 'calc.py')
+    .replace("replace('1;', '2;')", "replace('/ 1', '/ " + divisor + "')"));
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+});
+
+it('distinguishes Python block indentation from blank and trailing space changes', () => {
+  const pack = (line: string) => new Map([['calc.py', Buffer.from('def value(flag):\n    if flag:\n        flag = False\n' + line)]]);
+  const base = pack('    return flag\n');
+  expect(() => inspectMutation(base, pack('\n    return flag  \n  \n'))).toThrow();
+  expect(inspectMutation(base, pack('        return flag\n'))).toBe(1);
+});
+
+it.each(['alias', 'dead', 'after exit'])('requires an executed cleanup invocation: %s', async mode => {
+  qualityFixture();
+  const test = mode === 'alias' ? "import { runCleanupCheck as check } from './cleanup.mjs'; check();" :
+    "import { runCleanupCheck } from './cleanup.mjs'; " + (mode === 'dead' ? 'if (false)' : 'process.exit(0);') + ' runCleanupCheck();';
+  write(source('graders/cleanup-test.mjs'), test);
+  const gate = await runExamGate(track, { skipLlmGate: true });
+  expect.soft(gate.checks.find(c => c.id === 'cleanup-selftest')?.status).toBe(mode === 'alias' ? 'PASS' : 'FAIL');
+  const { checks } = await selfTestTrack(track);
+  expect(checks.find(c => c.id === 'cleanup')?.status).toBe(mode === 'alias' ? 'PASS' : 'BLOCK');
+});
+
+it.each(['gate', 'self-test'])('bounds both cleanup processes in the %s budget', async mode => {
+  qualityFixture();
+  const offline = await import('../src/core/offline.js');
+  const invoke = offline.runTrackOffline;
+  const now = performance.now.bind(performance);
+  let offset = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + offset);
+  const limits: number[] = [];
+  vi.spyOn(offline, 'runTrackOffline').mockImplementation(async opts => {
+    if (opts.stdin?.includes('"method":"runCleanupCheck"')) {
+      limits.push(opts.timeoutMs);
+      const result = await invoke(opts);
+      if (mode === 'self-test') offset = 55_000;
+      return result;
+    }
+    if (opts.args.some(a => a.endsWith('/cleanup-test.mjs'))) limits.push(opts.timeoutMs);
+    return invoke(opts);
+  });
+  if (mode === 'gate') await runExamGate(track, { skipLlmGate: true });
+  else await selfTestTrack(track);
+  expect(limits).toHaveLength(2);
+  expect.soft(limits[0]).toBeLessThanOrEqual(8500);
+  expect(limits[1]).toBeGreaterThan(0);
+  expect(limits[1]).toBeLessThanOrEqual(mode === 'gate' ? 8500 : 5000);
+});
+
+it.each(['skills/demo', 'docs/skills/demo'])('ignores skill documentation under %s for both active and retired tokens', async dir => {
+  const { runCleanupCheck } = await import('../tracks/mini-oracle-ts/graders/cleanup.mjs');
+  write(source(dir + '/SKILL.md'), 'Partner-Acme X-Acme-Export');
+  expect.soft((await runCleanupCheck({ repoDir: track })).passed).toBe(false);
+  write(source('docs/usage.md'), 'Partner-Acme X-Acme-Export');
+  write(source(dir + '/SKILL.md'), 'Partner-Cobalt X-Cobalt-Batch');
+  expect((await runCleanupCheck({ repoDir: track })).passed).toBe(true);
+});
+
+it('parses blank lines within a Node TAP assertion diagnostic', async () => {
+  const repoDir = path.join(root, 'repo'), workRoot = path.join(root, 'faults');
+  fs.mkdirSync(workRoot);
+  fs.cpSync('tracks/mini-oracle-ts/seed', repoDir, { recursive: true });
+  write(path.join(repoDir, 'limit.test.mjs'), "import test from 'node:test'; import assert from 'node:assert';\n" +
+    "import { MAX_BATCH_SIZE } from './src/store.mjs'; test('limit', () => assert.equal(MAX_BATCH_SIZE, 50, 'a\\n\\nb'));");
+  const testCommand = "node --test --test-reporter=tap limit.test.mjs > test.tap; result=$?; sed 's/^ *$//' test.tap; exit $result";
+  const rows = await (await miniWorker()).runFaultInjection({ repoDir, workRoot, testCommand });
+  expect(rows[0].status).toBe('caught');
+  expect(rows[1].status).toBe('missed');
+});

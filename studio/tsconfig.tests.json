@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.check.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable"]
+  },
+  "include": ["tests/**/*.ts", "web/tests/**/*.ts"],
+  "exclude": ["node_modules", "dist", "web/dist", "runs", "tracks"]
+}

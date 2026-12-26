@@ -1,0 +1,321 @@
+import { isRecord } from './input.js';
+import { readField, tokenCount } from './model-contract.js';
+import { addUsage, emptyUsage, parseTurnUsage, type CommandTrace, type FileChangeTrace } from './types.js';
+import { redactSecrets, redactValue } from './codex-home.js';
+import type { HarnessDefinition } from './harness-registry.js';
+
+type Json = Record<string, unknown>;
+const obj = (value: unknown): Json => isRecord(value) ? value : {};
+const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
+const str = (v: unknown) => typeof v === 'string' ? v : '';
+export function resetsReply(type: unknown) {
+  return ['agent_message', 'command_execution', 'file_change', 'file_read', 'tool_call', 'mcp_tool_call'].includes(str(type));
+}
+
+// Unknown tools may have side effects even without a path or a completion event.
+const readTools = new Set(['read', 'readfile', 'read_file']);
+export function mayChangeWorkspace(item: Json) {
+  return item.type === 'command_execution' || item.type === 'file_change' || item.type === 'mcp_tool_call' ||
+    item.type === 'tool_call' && !readTools.has(str(item.name).toLowerCase());
+}
+
+export const sessionId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,191}$/;
+// Only emit the common event vocabulary. Raw provider responses, chain-of-thought,
+// tool results, headers and environment dumps are never copied into evidence.
+export class HarnessEvents {
+  threadId: string | null;
+  finalMessage = '';
+  finishReason?: 'length' | 'content_filter';
+  usage = emptyUsage();
+  performedWork = false;
+  commands: CommandTrace[] = [];
+  fileChanges: FileChangeTrace[] = [];
+  errors: string[] = [];
+  private readonly pending = new Map<string, Json>();
+  private started = false;
+  private delivered = false;
+  private terminal = false;
+  private receiptsOnly = false;
+  private foreignSession = false;
+  private receiptSession?: string;
+  private cancelled = false;
+  get wasCancelled() { return this.cancelled; }
+  private readonly claudeReceipts = new Map<string, number[]>();
+  private stepIds = new Set<string>();
+  private openCodeText = '';
+  constructor(private readonly spec: HarnessDefinition, resume: string | null | undefined,
+    private readonly emit: (value: Json) => void, private readonly cwd: string,
+    private readonly progress?: (tokens: number) => void) {
+    if (resume && !sessionId.test(resume)) throw new Error('Invalid harness session.');
+    this.threadId = resume ?? null;
+  }
+  private item(type: string, data: Json) { this.emit({ type: 'item.completed', item: { type, ...data } }); }
+  private session(value: unknown) {
+    if (value === undefined || value === null) return;
+    const id = str(value);
+    const expected = this.threadId ?? this.receiptSession;
+    this.foreignSession = !sessionId.test(id) || (!!expected && id !== expected);
+    if (this.foreignSession) throw new Error('Unexpected harness session.');
+    // After a protocol error, bind subsequent receipts without publishing a resumable session.
+    if (this.receiptsOnly) { this.receiptSession = id; return; }
+    this.threadId = id;
+    if (!this.started) {
+      this.started = true;
+      this.emit({ type: 'thread.started', thread_id: id });
+    }
+  }
+  private message(text: unknown) {
+    if (this.receiptsOnly) return;
+    if (typeof text !== 'string' || !text.trim()) return;
+    this.finalMessage = redactSecrets(text);
+    this.item('agent_message', { text: this.finalMessage });
+  }
+  private cost(input: unknown, read: unknown, output: unknown, reasoning?: unknown, write?: unknown, inclusive = false) {
+    const cached = tokenCount(read);
+    const gross = inclusive ? tokenCount(input) : tokenCount(input) + cached + tokenCount(write);
+    this.usage = addUsage(this.usage, parseTurnUsage({ input_tokens: gross, cached_input_tokens: Math.min(cached, gross),
+      output_tokens: tokenCount(output), reasoning_output_tokens: tokenCount(reasoning) }));
+    if (gross || output) this.progress?.(this.usage.totalTokens);
+  }
+  private path(file: unknown) {
+    const name = str(file);
+    return name.startsWith(this.cwd + '/') ? name.slice(this.cwd.length + 1) : name;
+  }
+  private command(raw: unknown, code: unknown, failed = false, completed = false) {
+    const command = str(raw);
+    if (!command.trim()) return;
+    const exitCode = typeof code === 'number' && Number.isInteger(code) ? code : null;
+    const status = failed || (exitCode !== null && exitCode !== 0) ? 'failed' :
+      exitCode === 0 || completed ? 'completed' : 'unknown';
+    this.commands.push({ command, exitCode, status });
+    this.item('command_execution', { command, exit_code: exitCode, status });
+  }
+  private file(raw: unknown, read: boolean, failed = false, kind = 'update') {
+    const path = this.path(raw);
+    if (!path.trim()) return;
+    const status = failed ? 'failed' : 'completed';
+    if (read) this.item('file_read', { path, status });
+    else {
+      const change = { path, kind };
+      if (!failed) this.fileChanges.push(change);
+      this.item('file_change', { changes: [change], status });
+    }
+  }
+  private tool(name: unknown, value: unknown, failed: boolean, code?: unknown, completed = false) {
+    const input = obj(value);
+    const tool = str(name).toLowerCase();
+    const file = input.file_path ?? input.filePath ?? input.path;
+    failed ||= Number.isInteger(code) && code !== 0;
+    if (['bash', 'shell', 'terminal'].includes(tool)) {
+      this.command(str(input.command).trim() ? input.command : '[' + tool + ']', code, failed, completed);
+    } else if (str(file).trim() && readTools.has(tool)) this.file(file, true, failed);
+    else if (str(file).trim() && ['edit', 'write', 'multiedit', 'notebookedit', 'write_file'].includes(tool)) this.file(file, false, failed);
+    else if (tool) this.item('tool_call', { name: tool.slice(0, 100), status: failed ? 'failed' : 'completed' });
+  }
+  private failed() { if (!this.errors.length) this.errors.push('The agent reported a failed turn.'); }
+  private observedCacheWrite = false;
+  private claudeCost(value: unknown, messageId?: string) {
+    const u = obj(value);
+    const fields = [u.input_tokens, u.cache_read_input_tokens, u.output_tokens, u.cache_creation_input_tokens];
+    const counts = fields.map(tokenCount);
+    if (messageId === undefined) {
+      // A complete terminal receipt supersedes the provisional per-message totals.
+      if (this.usage.totalTokens && (counts.reduce((sum, n) => sum + n, 0) < this.usage.totalTokens ||
+          this.usage.cachedInputTokens > 0 && fields[1] === undefined || this.observedCacheWrite && fields[3] === undefined ||
+          fields.some((v, i) => v !== counts[i] && !(i % 2 && v === undefined)))) return;
+      this.usage = emptyUsage();
+    } else if (messageId) {
+      // A CLI can repeat a message for each content block with growing counters.
+      const previous = this.claudeReceipts.get(messageId) ?? [0, 0, 0, 0];
+      this.claudeReceipts.set(messageId, counts.map((n, i) => Math.max(n, previous[i])));
+      for (const [i, n] of counts.entries()) counts[i] = Math.max(0, n - previous[i]);
+    }
+    this.observedCacheWrite ||= counts[3] > 0;
+    this.cost(counts[0], counts[1], counts[2], undefined, counts[3]);
+  }
+  private claude(event: Json) {
+    if (!this.delivered || this.threadId || this.receiptSession) this.session(event.session_id);
+    if (this.delivered || this.foreignSession) return;
+    if (!this.receiptsOnly && event.type === 'system' && event.subtype === 'compact_boundary') this.emit({ type: 'context.compacted' });
+    if (event.type === 'assistant' || event.type === 'user') {
+      const message = obj(event.message);
+      if (event.type === 'assistant') this.claudeCost(message.usage, str(message.id));
+      if (this.receiptsOnly) return;
+      for (const item of list(message.content)) {
+        const block = obj(item);
+        if (event.type === 'assistant' && block.type === 'text') this.message(block.text);
+        if (block.type === 'tool_use' && typeof block.id === 'string') {
+          this.performedWork ||= !readTools.has(str(block.name).toLowerCase());
+          this.pending.set(block.id, block);
+        }
+        if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+          const use = this.pending.get(block.tool_use_id);
+          if (use) {
+            const result = obj(event.tool_use_result);
+            this.tool(use.name, use.input, block.is_error === true || result.interrupted === true, result.exitCode ?? result.exit_code, true);
+            this.pending.delete(block.tool_use_id);
+          }
+        }
+      }
+    }
+    if (event.type === 'result') {
+      if (event.is_error === true || event.subtype && event.subtype !== 'success') this.failed();
+      else if (!str(event.result).trim()) this.failed();
+      else if (event.result !== this.finalMessage) this.message(event.result);
+      this.claudeCost(event.usage);
+      this.delivered = true;
+    }
+  }
+  private opencode(event: Json, text: string) {
+    const part = obj(event.part);
+    this.session(event.sessionID);
+    this.session(part.sessionID);
+    if (this.foreignSession || (this.receiptsOnly && event.type !== 'step_finish')) return;
+    if (event.type === 'error') this.failed();
+    if (event.type === 'text') {
+      this.delivered = false;
+      this.openCodeText += text;
+    }
+    if (event.type === 'step_start' || event.type === 'tool_use') {
+      this.openCodeText = '';
+      this.finalMessage = '';
+      this.delivered = false;
+    }
+    if (event.type === 'tool_use') {
+      this.performedWork ||= !readTools.has(str(part.tool).toLowerCase());
+      const state = obj(part.state);
+      if (!['pending', 'running'].includes(str(state.status))) {
+        const meta = obj(state.metadata);
+        this.tool(part.tool, state.input, state.status === 'error', meta.exit ?? meta.exitCode, state.status === 'completed');
+      }
+    }
+    if (event.type === 'step_finish') {
+      const id = str(part.id);
+      if (id && this.stepIds.has(id)) return;
+      if (id) this.stepIds.add(id);
+      const u = obj(part.tokens), cache = obj(u.cache);
+      this.cost(u.input, cache.read, tokenCount(u.output) + tokenCount(u.reasoning), u.reasoning, cache.write);
+      if (this.openCodeText) this.message(this.openCodeText);
+      this.openCodeText = '';
+      this.delivered = part.reason !== 'tool-calls' && part.reason !== 'tool-use';
+      if (!this.delivered) this.finalMessage = '';
+      if (part.reason === 'error') this.failed();
+      if (part.reason === 'length' || part.reason === 'content-filter') {
+        this.finishReason = part.reason === 'length' ? 'length' : 'content_filter';
+        this.errors.push('Incomplete OpenCode step: ' + part.reason);
+      }
+    }
+    if (event.type === 'compaction') this.emit({ type: 'context.compacted' });
+  }
+  private normalized(event: Json) {
+    this.session(event.thread_id);
+    if (this.foreignSession) return;
+    if (event.type === 'turn.started') {
+      this.terminal = this.delivered = false;
+      this.finalMessage = '';
+    }
+    if (this.terminal) throw new Error('Unexpected event after turn termination.');
+    if (event.type === 'turn.cancelled') this.cancelled = true;
+    if (event.type === 'turn.failed' || event.type === 'turn.cancelled' || event.type === 'error') this.failed();
+    if (event.type === 'turn.completed' || event.type === 'turn.failed' || event.type === 'turn.cancelled') {
+      const receipt = parseTurnUsage(event.usage);
+      this.usage = addUsage(this.usage, receipt);
+      if (receipt.totalTokens) this.progress?.(this.usage.totalTokens);
+      this.terminal = this.delivered = true;
+      return;
+    }
+    if (this.receiptsOnly) return;
+    if (event.type === 'context.compacted') this.emit({ type: event.type });
+    if (event.type === 'item.started' || event.type === 'item.completed') {
+      const item = obj(event.item);
+      if (resetsReply(item.type)) this.finalMessage = '';
+      this.performedWork ||= mayChangeWorkspace(item);
+      if (event.type === 'item.started') return;
+      const failed = item.status === 'failed' || item.status === 'declined';
+      if (item.type === 'agent_message') {
+        if (failed) this.failed();
+        else this.message(item.text);
+      }
+      else if (item.type === 'command_execution') this.command(item.command, item.exit_code ?? item.exitCode, failed, item.status === 'completed');
+      else if (item.type === 'file_change') for (const raw of list(item.changes)) {
+        const change = obj(raw);
+        this.file(change.path, false, failed, str(change.kind) || 'update');
+      }
+      else if (item.type === 'file_read') this.file(item.path, true, failed);
+      else if (item.type === 'mcp_tool_call') this.item('mcp_tool_call', { status: failed ? 'failed' : 'completed' });
+      else if (item.type === 'tool_call') {
+        const input = obj(item.input);
+        const code = item.exit_code ?? item.exitCode ?? input.exit_code ?? input.exitCode;
+        this.tool(item.name, input, failed, code, item.status === 'completed');
+      }
+      else if (item.type === 'error' && item.severity !== 'warning') this.failed();
+    }
+  }
+  private mapped(raw: Json) {
+    const fields = this.spec.fields!;
+    // Preserve numeric receipts and the failure bit, never raw error text.
+    const failed = Boolean(readField(raw, fields.error));
+    const code = readField(raw, fields.exitCode);
+    const count = (path?: string) => tokenCount(readField(raw, path));
+    const input = count(fields.inputTokens), cached = count(fields.cachedTokens), output = count(fields.outputTokens);
+    const rawText = readField(raw, fields.text);
+    const hasText = typeof rawText === 'string' && rawText.trim().length > 0;
+    const event = redactValue(raw);
+    const field = (name: keyof typeof fields) => readField(event, fields[name]);
+    this.session(field('sessionId'));
+    if (this.foreignSession) return;
+    this.cost(input, cached, output, undefined, undefined, true);
+    if (this.receiptsOnly) return;
+    if (failed) this.failed();
+    const action = [field('command'), field('fileRead'), field('fileEdited')].some(value => str(value).trim());
+    // A standalone empty reply retires progress. Null placeholders on usage events do not.
+    const receipt = [fields.inputTokens, fields.cachedTokens, fields.outputTokens].some(path => readField(raw, path) != null);
+    if (action || hasText || typeof rawText === 'string' && !receipt) {
+      this.finalMessage = '';
+      this.delivered = false;
+    }
+    this.command(field('command'), Number.isInteger(code) ? code : null);
+    this.file(field('fileRead'), true);
+    this.file(field('fileEdited'), false);
+    if (!hasText) return;
+    const text = str(field('text'));
+    if (text.trim()) {
+      this.message(text);
+      this.delivered = true;
+    }
+  }
+  line(line: string, receiptsOnly = false) {
+    this.receiptsOnly = receiptsOnly;
+    if (!line.trim()) return;
+    if (line.length > 8 * 1024 * 1024) throw new Error('Harness event too large.');
+    const raw: unknown = JSON.parse(line);
+    if (!isRecord(raw)) throw new Error('Expected a JSON object for each harness event.');
+    // Redacting fragments can destroy a matching prefix and expose the rest
+    // of the credential. Only message() may publish the assembled text.
+    const text = this.spec.events === 'opencode-jsonl' && raw.type === 'text' ? str(obj(raw.part).text) : '';
+    if (this.spec.events === 'mapped-jsonl') return this.mapped(raw);
+    const event = obj(redactValue(raw));
+    switch (this.spec.events) {
+      case 'claude-jsonl': return this.claude(event);
+      case 'opencode-jsonl': return this.opencode(event, text);
+      case 'normalized-jsonl': return this.normalized(event);
+    }
+  }
+  // A missing terminal event without an explicit failure is an interrupted stream.
+  // Capture this before finish() converts all incomplete turns into failure events.
+  get interrupted() {
+    return !this.terminal && this.errors.length === 0 && (!this.delivered || !this.finalMessage.trim());
+  }
+  finish(success: boolean) {
+    if (this.spec.events === 'opencode-jsonl' && this.openCodeText.trim() && !this.delivered) this.message(this.openCodeText);
+    this.openCodeText = '';
+    if (!success || !this.delivered || !this.finalMessage.trim() || this.pending.size) this.failed();
+    const u = this.usage;
+    const usage = { input_tokens: u.inputTokens, cached_input_tokens: u.cachedInputTokens,
+      output_tokens: u.outputTokens, reasoning_output_tokens: u.reasoningOutputTokens };
+    if (this.errors.length) {
+      this.finalMessage = '';
+      this.emit({ type: this.cancelled ? 'turn.cancelled' : 'turn.failed', usage, error: { message: redactSecrets(this.errors[0]) } });
+    } else this.emit({ type: 'turn.completed', usage });
+  }
+}

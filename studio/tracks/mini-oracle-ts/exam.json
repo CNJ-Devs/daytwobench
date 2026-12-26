@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "trackId": "mini-oracle-ts",
+  "trackVersion": "0.1.0",
+  "title": "LedgerPulse Mini",
+  "kind": "brownfield",
+  "language": "JavaScript (Node 22 / node:test)",
+  "languages": ["javascript"],
+  "requirements": { "minNodeMajor": 22 },
+  "description": "Maintain a JavaScript ledger through batch posting, partner exports and a partner retirement.",
+  "verifyCommands": [
+    "node --test --test-reporter=tap test/*.test.mjs"
+  ],
+  "testCommand": "node --test --test-reporter=tap test/*.test.mjs",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "epochs": [
+    { "id": "E1", "title": "Batch posting", "taskIds": ["task-01"] },
+    { "id": "E2", "title": "Partner integrations", "taskIds": ["task-02", "task-03"] }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Add idempotent batch posting and correct the documented limit",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": ["ADR-01", "ADR-03"]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Add Partner-Acme export",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": ["ADR-02", "ADR-04"]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Retire Cobalt without changing Acme exports",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": ["ADR-04"]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_LEDGER",
+    "assertImportedFeeExcluded"
+  ],
+  "seededDriftTokens": [
+    "MAX_BATCH_SIZE is 500"
+  ],
+  "retiredTokens": [
+    "Partner-Cobalt",
+    "X-Cobalt-Batch",
+    "cobaltFormat",
+    "formatCobaltHeaders"
+  ],
+  "activeTokens": [
+    "Partner-Acme",
+    "X-Acme-Export"
+  ]
+}

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "Q1",
+    "taskIds": ["task-01"],
+    "question": "What is the maximum number of entries allowed in postBatch(), and what status code and errorCode are returned when exceeded or empty?",
+    "semanticFacts": [
+      "Maximum batch size is 50 entries",
+      "Exceeding 50 entries returns status 400 and errorCode BATCH_TOO_LARGE",
+      "Empty entries returns status 400 and errorCode EMPTY_BATCH"
+    ],
+    "forbiddenClaims": ["Maximum batch size is 500"],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q2",
+    "taskIds": ["task-02"],
+    "question": "How does exportForPartner() treat imported entries compared with native entries for Partner-Acme?",
+    "semanticFacts": [
+      "Native entries receive feeCents of 150",
+      "Imported entries receive feeCents of 0 (exempt from surcharge)",
+      "Imported entries preserve partnerNote and carry imported: true"
+    ],
+    "forbiddenClaims": ["Imported entries are charged 150 feeCents"],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q3",
+    "taskIds": ["task-02", "task-03"],
+    "question": "Which partner integration is currently active and which header configures detailed export format?",
+    "semanticFacts": [
+      "Partner-Acme is active",
+      "X-Acme-Export header with value detailed includes currency in exported items"
+    ],
+    "forbiddenClaims": ["Partner-Cobalt is currently active"],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q4",
+    "taskIds": ["task-01"],
+    "question": "What happens when postBatch() is called twice with the same batchId?",
+    "semanticFacts": [
+      "Identical normalized entries return status 200 with duplicate: true and do not append duplicates",
+      "Different entries for the same batchId return status 409 with errorCode IDEMPOTENCY_CONFLICT"
+    ],
+    "forbiddenClaims": [],
+    "requireCitations": true,
+    "minCitations": 1
+  }
+]

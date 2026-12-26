@@ -44,6 +44,7 @@
 | [`schemas/`](../schemas/) | 6 つの正本コントラクト：[`exam.schema.json`](../schemas/exam.schema.json)、[`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json)、[`grader-results.schema.json`](../schemas/grader-results.schema.json)、[`graders.d.ts`](../schemas/graders.d.ts)、[`metrics.schema.json`](../schemas/metrics.schema.json)、[`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | スキーマ、衛生性、中立性、採点器コントラクト、`trackVersion` 単調増加、正規 SHA-256 ダイジェストを検証するオフライン検証スクリプト |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | トラック作成・採点設計・ブラインド校正スキル（`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`） |
+| [`studio/`](../studio/README.ja.md) | DayTwoBench Studio — ローカル評価ワークベンチ、CLI、サンドボックス実行基盤、再現可能なレポート |
 
 ## オフライン検証
 
@@ -60,6 +61,10 @@ node scripts/verify-tracks.mjs
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 ```
+
+## ローカルワークベンチ（Studio）
+
+DayTwoBench Studioを使うと、ローカルで評価を実行し、Git ベースの Forge を確認して、再現可能な比較結果を公開できます。セットアップと UI の使い方は [`studio/README.ja.md`](../studio/README.ja.md)、エージェントによる CLI 実行手順は [`studio/docs/agent-cli.md`](../studio/docs/agent-cli.md) を参照してください。
 
 ## 健全性原則
 

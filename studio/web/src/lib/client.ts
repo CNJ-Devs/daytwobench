@@ -1,0 +1,199 @@
+import { canonical, isRecord } from '../../../src/core/input';
+import { pageQuery } from '../../../src/grader/view-model';
+import type { RunState } from '../../../src/core/types.js';
+import type { ApiFailure } from '../../../src/core/diagnostics.js';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+export { isLiveRun as active } from '../../../src/core/run-progress.js';
+
+export type Page = 'launcher' | 'live' | 'forge' | 'evidence';
+type Query = Record<string, string | number | null | undefined>;
+
+export const clearReportView = { arms: null, metrics: null, baseline: null };
+export const clearEvidence = { ...clearReportView, report: null, lang: null, runs: null, pick: null, evidence: null, against: null };
+
+const currentQuery = () => location.search === '?tab=evidence' && location.hash.startsWith('#view=')
+  ? location.hash.slice(6) : location.search;
+
+export function href(changes: Query) {
+  const params = new URLSearchParams(currentQuery());
+  const target = changes.tab && changes.tab !== 'evidence' ? { ...clearEvidence, ...changes } : changes;
+  for (const [k, v] of Object.entries(target)) {
+    if (v === undefined || v === null || v === '') params.delete(k);
+    else params.set(k, String(v));
+  }
+  return pageQuery(params);
+}
+
+export function navigate(changes: Query, replace = false) {
+  const next = href(changes);
+  if (next === (location.search + location.hash || '/')) return;
+  if (replace) history.replaceState(null, '', next);
+  else history.pushState(null, '', next);
+  window.dispatchEvent(new Event('daytwobench:navigate'));
+}
+
+export function showPage(page: Page, changes: Query = {}) {
+  navigate({ tab: page, ...changes });
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function subscribe(callback: () => void) {
+  window.addEventListener('popstate', callback);
+  window.addEventListener('hashchange', callback);
+  window.addEventListener('daytwobench:navigate', callback);
+  return () => {
+    window.removeEventListener('popstate', callback);
+    window.removeEventListener('hashchange', callback);
+    window.removeEventListener('daytwobench:navigate', callback);
+  };
+}
+
+export function useQuery() {
+  return new URLSearchParams(useSyncExternalStore(subscribe, currentQuery));
+}
+
+export const runUrl = (id: string) => '/api/runs/' + encodeURIComponent(id);
+
+export class RequestFailure extends Error {
+  readonly error?: string;
+  readonly code?: string;
+  readonly params?: ApiFailure['params'];
+  readonly findings?: ApiFailure['findings'];
+
+  constructor(readonly status: number, body?: ApiFailure, readonly parsed = true) {
+    super(typeof body?.error === 'string' ? body.error : '');
+    this.error = this.message;
+    this.code = body?.code;
+    this.params = body?.params;
+    this.findings = Array.isArray(body?.findings) ? body.findings : undefined;
+  }
+}
+
+export async function request(url: string, options: RequestInit = {}) {
+  const res = await fetch(url, { ...options, cache: 'no-store' });
+  if (!res.ok) {
+    let body;
+    try { body = await res.json(); }
+    catch { throw new RequestFailure(res.status, undefined, false); }
+    throw new RequestFailure(res.status, body);
+  }
+  return res;
+}
+
+export async function api<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await request(url, options);
+  return (res.headers.get('content-type')?.includes('application/json') ? res.json() : res.text()) as Promise<T>;
+}
+
+type Method = 'POST' | 'PUT' | 'DELETE';
+export const jsonRequest = (method: Method, body: string, headers?: Record<string, string>) => ({
+  method, headers: { 'Content-Type': 'application/json', ...headers }, body,
+});
+
+export function send<T>(url: string, method: Method, body: unknown = {}, headers?: Record<string, string>) {
+  return api<T>(url, jsonRequest(method, JSON.stringify(body), headers));
+}
+// Keep the exact reviewed payload for each unresolved launch across panel changes.
+type Launch = { key: string; body: string; candidates: Set<string>; recovering?: boolean };
+const launches = new Map<string, Launch>();
+
+export async function post<T>(url: string, body?: unknown) {
+  const suite = url === '/api/suites';
+  if (!isRecord(body) || body.dryRun || !(suite || url === '/api/runs' || /^\/api\/runs\/[^/]+\/branch-resume$/.test(url))) {
+    return send<T>(url, 'POST', body);
+  }
+  // A preview can disappear when the sheet closes. Retry the original digest until the outcome is known.
+  const input = canonical([url, suite ? { ...body, expectedPlanDigest: undefined } : body]);
+  const previous = launches.get(input);
+  // Refuse new intents instead of evicting a potentially paid launch.
+  if (!previous && launches.size >= 128) throw new RequestFailure(429, { code: 'error.busy' });
+  // Different previews share an intent. Any submitted version may already own the receipt.
+  const reviewed = suite && body.expectedPlanDigest && !previous?.recovering;
+  const payload = previous && !reviewed ? previous.body : canonical(body);
+  const pending: Launch = {
+    key: previous?.key ?? crypto.randomUUID(), body: payload, recovering: previous?.recovering,
+    candidates: new Set(previous?.candidates).add(payload),
+  };
+  launches.set(input, pending);
+  const retire = () => { if (launches.get(input) === pending) launches.delete(input); };
+  try {
+    const response = await api<T>(url, jsonRequest('POST', pending.body, { 'Idempotency-Key': pending.key }));
+    retire();
+    return response;
+  } catch (error) {
+    if (launches.get(input) === pending && error instanceof RequestFailure && error.parsed &&
+        error.status >= 400 && error.status < 500) {
+      // Only a confirmed key conflict proves that trying an earlier (possibly
+      // unreviewed) payload can retrieve a receipt without launching a new plan.
+      if (suite && error.status === 409 && error.code === 'error.requestConflict') {
+        pending.candidates.delete(payload);
+        const next = pending.candidates.values().next();
+        if (next.done) retire();
+        else launches.set(input, { ...pending, body: next.value, recovering: true });
+      } else if (!suite || (!pending.recovering && pending.candidates.size === 1 && (error.status !== 409 || error.code))) {
+        retire();
+      }
+    }
+    throw error;
+  }
+}
+
+export function useAction<T = void>() {
+  const [state, set] = useState<{ busy?: boolean; data?: T; error?: Error }>({});
+  const reset = useCallback(() => set({}), []);
+  async function run(action: () => Promise<T>) {
+    if (state.busy) return;
+    const started = { busy: true };
+    set(started);
+    let result: typeof state;
+    try { result = { data: await action() }; }
+    catch (error) { result = { error: error as Error }; }
+    // A reset or newer action retires this response, even if the server already finished.
+    set(current => current === started ? result : current);
+  }
+  return { ...state, busy: !!state.busy, run, reset };
+}
+
+export function runRevision(run: RunState) {
+  return JSON.stringify([run.status, run.hasVerdict, run.verdictSha256, run.finishedAt]);
+}
+
+// Only read-only queries belong here. Repeating a mutation on refresh is unsafe.
+export function useResource<T>(url?: string, options: number | { post?: unknown; revision?: string; interval?: number } = 0) {
+  const interval = typeof options === 'number' ? options : options.interval;
+  const body = typeof options === 'number' ? undefined : JSON.stringify(options.post);
+  const revision = typeof options === 'number' ? undefined : options.revision;
+  const [value, setValue] = useState<{ url: string; body?: string; revision?: string; data?: T; error?: Error }>();
+  const [version, setVersion] = useState(0);
+  const refresh = useCallback(() => setVersion(v => v + 1), []);
+  useEffect(() => {
+    if (!url) { setValue(undefined); return; }
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function load(requestUrl: string) {
+      try {
+        const options = body === undefined ? {} : jsonRequest('POST', body);
+        const data = await api<T>(requestUrl, { ...options, signal: controller.signal });
+        if (!controller.signal.aborted) setValue({ url: requestUrl, body, revision, data });
+      } catch (e) {
+        if (!controller.signal.aborted) setValue(previous => ({
+          url: requestUrl, body, revision, error: e as Error,
+          data: previous?.url === requestUrl && previous.body === body && previous.revision === revision ? previous.data : undefined,
+        }));
+      } finally {
+        if (interval && !controller.signal.aborted) timer = window.setTimeout(() => {
+          if (document.hidden) timer = window.setTimeout(() => void load(requestUrl), interval);
+          else void load(requestUrl);
+        }, interval);
+      }
+    }
+    void load(url);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [url, body, revision, interval, version]);
+  const current = url && value?.url === url && value.body === body && value.revision === revision ? value : undefined;
+  return { data: current?.data, error: current?.error, loading: !!url && !current, refresh };
+}
+
+export const runLink = (run: string) => ({
+  run, ...clearEvidence, arm: null, pr: null, issue: null, diff: null, file: null, line: null, sha: null, view: null, filter: null, task: null,
+});

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "version": "0.1.0",
+  "releaseId": "v0.1.0-61f6fb4f0a22e906",
+  "engineDigest": "61f6fb4f0a22e906c7663cb7f80e1b8796298136c37a1d25596f39c90babddfb",
+  "workflows": {
+    "agent-default": "66b0bcbd6168dd8d9ced14f5f5acae0529f7b0211bfdd76cd64e94ac7250f79e"
+  },
+  "profiles": {
+    "strict-po": "343323e8c5e477188c583344383bb8bb69b405960742b681c5f06ed6267379d6",
+    "busy-founder": "a4754789d9bef5364b04ef5372d5bafeefef330ff5078aac4a45f4bf419bee9b",
+    "collaborative-tl": "77945856dfeafcc4c0aee3942f7e1fc6d5c8239ba692eee6451fbf8db62515e9"
+  }
+}

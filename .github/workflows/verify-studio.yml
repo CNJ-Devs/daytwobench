@@ -1,0 +1,73 @@
+name: Verify Studio
+
+# A schema-only change can invalidate Studio's portable contract tests.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studio/**'
+      - 'schemas/**'
+      - '.github/workflows/verify-studio.yml'
+  pull_request:
+    paths:
+      - 'studio/**'
+      - 'schemas/**'
+      - '.github/workflows/verify-studio.yml'
+
+jobs:
+  studio:
+    name: Verify Studio (offline)
+    # Browser audits and Docker checks run locally. This job requires no provider credentials.
+    # The grader and process isolation tests exercise native Seatbelt.
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          # Pin the patch used for reproducible builds independently of the container runtime.
+          node-version: '22.20.0'
+          cache: pnpm
+          # The host and web application resolve separate dependency trees.
+          cache-dependency-path: |
+            studio/pnpm-lock.yaml
+            studio/web/pnpm-lock.yaml
+
+      # The isolated provider parser uses the standard library's tomllib.
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install locked dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir web install --frozen-lockfile
+
+      # Build both targets before comparing their combined fingerprint with the registry.
+      - name: Build and typecheck
+        run: |
+          pnpm build
+          pnpm run typecheck
+
+      - name: Verify the engine and run offline tests
+        run: |
+          pnpm run provenance:verify
+          pnpm test
+          pnpm run smoke
+          node scripts/package-source.mjs --check
