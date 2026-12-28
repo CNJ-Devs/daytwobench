@@ -19,6 +19,7 @@ node scripts/verify-tracks.mjs --base origin/main   # Enforce trackVersion bumps
 - `tracks/` — Self-contained, workflow-agnostic benchmark track packages.
 - [`docs/`](docs/) — Benchmark methodology and track contract documentation.
 - [`skills/`](skills/) — Public Agent Skills for DayTwoBench workflows.
+- [`studio/`](studio/) — Local evaluation workbench, CLI, and sandbox runner (see [`studio/AGENTS.md`](studio/AGENTS.md)).
 
 ## Boundaries
 

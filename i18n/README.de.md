@@ -44,6 +44,7 @@ Vier Kerndimensionen, gestützt auf 53 selbstbeschreibende Metriken (einschließ
 | [`schemas/`](../schemas/) | Sechs kanonische Verträge: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json) und [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | Offline-Prüfer für Schemas, Track-Hygiene, Neutralität, Grader-Verträge, monotone `trackVersion`-Erhöhungen und kanonische SHA-256-Digests |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | Skill für Track-Erstellung, Grader-Design und blinde Kalibrierung (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
+| [`studio/`](../studio/README.de.md) | DayTwoBench Studio — lokale Evaluations-Workbench, CLI, Sandbox-Runner und reproduzierbare Berichte |
 
 ## Offline-Verifizierung
 
@@ -60,6 +61,10 @@ node scripts/verify-tracks.mjs
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 ```
+
+## Lokale Workbench (Studio)
+
+Nutze DayTwoBench Studio, um Evaluationen lokal auszuführen, die Git-basierte Forge zu prüfen und reproduzierbare Vergleiche zu veröffentlichen. Einrichtung und Nutzung der Oberfläche beschreibt [`studio/README.de.md`](../studio/README.de.md); agentengesteuerte CLI-Abläufe beschreibt [`studio/docs/agent-cli.md`](../studio/docs/agent-cli.md).
 
 ## Integritätsprinzipien
 

@@ -42,6 +42,7 @@ Four core evaluation dimensions are backed by 53 self-describing metrics (includ
 | [`schemas/`](schemas/) | Six canonical contracts: [`exam.schema.json`](schemas/exam.schema.json), [`handoff-qa.schema.json`](schemas/handoff-qa.schema.json), [`grader-results.schema.json`](schemas/grader-results.schema.json), [`graders.d.ts`](schemas/graders.d.ts), [`metrics.schema.json`](schemas/metrics.schema.json), and [`metrics.catalog.json`](schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](scripts/verify-tracks.mjs) | Offline verifier for schemas, track hygiene, neutrality, grader contracts, monotonic `trackVersion` bumps, and canonical SHA-256 digests |
 | [`skills/daytwobench-track/`](skills/daytwobench-track/SKILL.md) | Track authoring, grading, and blind-calibration skill (`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
+| [`studio/`](studio/README.md) | DayTwoBench Studio — local evaluation workbench, CLI, sandboxed runner, and reproducible reporting |
 
 ## Offline Verification
 
@@ -58,6 +59,10 @@ node scripts/verify-tracks.mjs
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 ```
+
+## Local Workbench (Studio)
+
+Use DayTwoBench Studio to run evaluations locally, inspect the Git-backed Forge, and publish reproducible comparisons. For setup and UI usage, see [`studio/README.md`](studio/README.md); for agent-driven CLI workflows, see [`studio/docs/agent-cli.md`](studio/docs/agent-cli.md).
 
 ## Integrity Principles
 

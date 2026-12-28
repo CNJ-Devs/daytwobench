@@ -1,0 +1,19 @@
+{
+  "id": "fixture-alpha",
+  "displayName": "Fixture Alpha",
+  "paradigm": "Decision log",
+  "description": "A synthetic package for offline integration tests.",
+  "color": "#926832",
+  "prompts": {
+    "onboarding": "Inspect the repository and read the project guide.",
+    "task": "Follow .guides/alpha.md for the COMMIT_MESSAGE: block. Use Refs: pending for the upcoming PR.",
+    "rework": "Follow .guides/alpha.md for the COMMIT_MESSAGE: block. Use Refs: pending for the upcoming PR."
+  },
+  "assets": [
+    {
+      "source": "guide.md",
+      "mount": ".guides/alpha.md"
+    }
+  ],
+  "pin": "1d4b9d276bd8e44ae8858f4f74e4eb4c3eec0cfda2f95c3b1e493a4fb9f05559"
+}

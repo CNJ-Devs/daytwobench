@@ -1,0 +1,16 @@
+{
+  "id": "example",
+  "displayName": "Review notes",
+  "paradigm": "Decision log",
+  "description": "Record consequential decisions in a short, reviewable log.",
+  "color": "#45628A",
+  "assets": [
+    { "source": "assets", "mount": ".agents/skills/review-notes" }
+  ],
+  "prompts": {
+    "onboarding": "Read .agents/skills/review-notes/guide.md and inspect the repository.",
+    "task": "Use the review notes guide for {{taskId}}. Keep decisions close to the code.",
+    "rework": "Recheck the decision for {{taskId}} against the failure evidence."
+  },
+  "pin": "ab043e793b67ddd67b55b480cb500052ed7b09c431f917286382d98e92123955"
+}

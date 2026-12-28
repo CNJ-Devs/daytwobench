@@ -44,6 +44,7 @@
 | [`schemas/`](../schemas/) | 6개 표준 계약: [`exam.schema.json`](../schemas/exam.schema.json), [`handoff-qa.schema.json`](../schemas/handoff-qa.schema.json), [`grader-results.schema.json`](../schemas/grader-results.schema.json), [`graders.d.ts`](../schemas/graders.d.ts), [`metrics.schema.json`](../schemas/metrics.schema.json), [`metrics.catalog.json`](../schemas/metrics.catalog.json) |
 | [`scripts/verify-tracks.mjs`](../scripts/verify-tracks.mjs) | 스키마, 위생, 중립성, 채점기 계약, `trackVersion` 단조 증가 및 정규 SHA-256 다이제스트를 검사하는 오프라인 검증기 |
 | [`skills/daytwobench-track/`](../skills/daytwobench-track/SKILL.md) | 트랙 작성, 채점 설계 및 블라인드 보정 스킬(`npx skills add CNJ-Devs/daytwobench --skill daytwobench-track`) |
+| [`studio/`](../studio/README.ko.md) | DayTwoBench Studio — 로컬 평가 워크벤치, CLI, 샌드박스 러너 및 재현 가능한 리포트 |
 
 ## 오프라인 검증
 
@@ -60,6 +61,10 @@ node scripts/verify-tracks.mjs
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks>
 node scripts/verify-tracks.mjs --tracks-dir <path-to-tracks> --track <track-id>
 ```
+
+## 로컬 워크벤치 (Studio)
+
+DayTwoBench Studio로 로컬에서 평가를 실행하고 Git 기반 Forge를 확인하며 재현 가능한 비교 결과를 게시할 수 있습니다. 설치와 UI 사용법은 [`studio/README.ko.md`](../studio/README.ko.md), 에이전트 기반 CLI 실행 절차는 [`studio/docs/agent-cli.md`](../studio/docs/agent-cli.md)를 참조하세요.
 
 ## 무결성 원칙
 
