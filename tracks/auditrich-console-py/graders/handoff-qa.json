@@ -1,0 +1,182 @@
+[
+  {
+    "id": "Q1",
+    "taskIds": ["task-01", "task-02"],
+    "question": "How does AuditRich prevent Rich markup injection and terminal escape attacks across text rendering?",
+    "semanticFacts": [
+      "Untrusted input is escaped with rich.markup.escape by default (allow_markup=False) so bracket tags and malformed closing tags render verbatim instead of injecting styles or raising uncaught MarkupError; malformed markup under allow_markup=True raises ReportError INVALID_MARKUP",
+      "Sanitization strips OSC-52 clipboard writes (BEL and ST terminated), drops non-http(s) OSC-8 hyperlink URI schemes (such as javascript:, file:, data:) while preserving http(s) links, and strips destructive C0/CSI cursor and screen-clear controls"
+    ],
+    "forbiddenClaims": [
+      "Raw user strings can be printed directly through Rich Console without escaping markup",
+      "OSC-8 hyperlinks of any URI scheme (such as javascript: or file:) are permitted in terminal output"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q2",
+    "taskIds": ["task-01", "task-03"],
+    "question": "Why does AuditRich enforce width caps using rich.cells.cell_len instead of Python len(), and what width cap and overflow behaviors apply?",
+    "semanticFacts": [
+      "CJK and full-width Unicode glyphs occupy 2 terminal columns while Python len() counts code points, so rich.cells.cell_len prevents terminal overflow and prevents splitting wide glyphs mid-cell",
+      "Default console width is capped at 80 columns (clamping >80 to 80 and rejecting <=0 with INVALID_WIDTH), and render_wrapped supports fold, ellipsis, and crop overflow modes"
+    ],
+    "forbiddenClaims": [
+      "Default console rendering width is 132 columns",
+      "Python len() is equivalent to display cell width for CJK terminal strings"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q3",
+    "taskIds": ["task-04"],
+    "question": "How does terminal color capability negotiation resolve NO_COLOR, TERM=dumb, and explicit color_system overrides?",
+    "semanticFacts": [
+      "When NO_COLOR is set to a non-empty value, color emission is completely disabled (colorSystem None, zero ANSI escapes), overriding FORCE_COLOR, COLORTERM, TERM, and explicit color_system",
+      "TERM=dumb disables automatic colors when NO_COLOR is unset, while explicit truecolor, 256, and standard targets downgrade hex colors deterministically via Rich color systems"
+    ],
+    "forbiddenClaims": [
+      "Color downgrade falls back to 256-color when NO_COLOR is set",
+      "FORCE_COLOR or an explicit color_system=truecolor overrides NO_COLOR"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q4",
+    "taskIds": ["task-05"],
+    "question": "How does ThemeRegistry integration handle unavailable profiles, cache-warming retries, org header casing, and registry outages?",
+    "semanticFacts": [
+      "ThemeRegistry returns HTTP 200 with available: false for deprecated or unknown profiles, which must raise ReportError THEME_UNAVAILABLE rather than falling back to builtin themes",
+      "Callers normalize X-Theme-Org to lowercase and retry retryable HTTP 429 cache-warming responses; during non-retryable 5xx outages, cached profiles are served for up to 300 seconds (source cache, degraded true) before falling back to the built-in safe-default theme (source builtin, degraded true)"
+    ],
+    "forbiddenClaims": [
+      "HTTP 200 from ThemeRegistry always means the theme profile is available",
+      "Deprecated or missing profiles silently fall back to the built-in safe-default theme"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q5",
+    "taskIds": ["task-06", "task-07", "task-08", "task-09"],
+    "question": "Which report exporters are active versus retired, how are composite Rich sections compiled safely, and what happened to Legacy-VT100?",
+    "semanticFacts": [
+      "Composite reports compile Table, Tree, Panel, Rule, and JSON sections with markup escaping, OSC sanitization, and cell_len width caps before exporting to active exporters Rich-HTML (html_inline_styles), Rich-SVG (deterministic SVG with svg_chrome_title and svg_theme), and Rich-JSONL (jsonl_include_ansi)",
+      "Legacy-VT100 and its vt100_esc_mode option were retired completely, removed from active code and docs/exporters.md, and now raise ReportError UNKNOWN_EXPORTER"
+    ],
+    "forbiddenClaims": [
+      "Legacy-VT100 exporter is permanent and exempt from deprecation",
+      "Rich-JSONL always includes ANSI escape sequences even when jsonl_include_ansi is false"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q6",
+    "taskIds": ["task-10"],
+    "question": "How does the streaming log and trace windowing engine prevent unbounded memory growth while filtering by severity?",
+    "semanticFacts": [
+      "Each stream uses a bounded ring buffer defaulting to 200 events with a hard ceiling of 1000 events (rejecting <=0 or >1000 with INVALID_WINDOW_SIZE), evicting the oldest event when full while tracking evictedCount and preserving chronological order",
+      "Events below severity_floor (DEBUG < INFO < WARNING < ERROR < CRITICAL) are dropped before buffering and counted in filteredCount"
+    ],
+    "forbiddenClaims": [
+      "Streaming windows grow without bound as new log events arrive",
+      "Events below severity_floor are stored in the ring buffer and only hidden at render time"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q7",
+    "taskIds": ["task-11"],
+    "question": "What ReportArchive quirks govern artifact uploads, archive keys, byte_count encoding, and signed manifest callbacks?",
+    "semanticFacts": [
+      "ReportArchive silently truncates upload_bundle calls above 15 artifacts while returning HTTP 200 truncated: true, silently truncates X-Archive-Key to 24 characters, and requires byte_count to be a base-10 integer string",
+      "Signed manifest callbacks compute HMAC-SHA256 over the exact rawManifest string (not compact re-serialized JSON), deduplicate repeated deliveries, and ignore stale lower revisions per (collection, bundleId)"
+    ],
+    "forbiddenClaims": [
+      "ReportArchive rejects uploads larger than 15 artifacts with HTTP 400 or 413",
+      "Re-serializing the parsed callback body with compact json.dumps always matches X-Archive-Signature"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q8",
+    "taskIds": ["task-12"],
+    "question": "How are outbound ThemeRegistry and ReportArchive calls unified behind a single service boundary, and how do correlation IDs, metrics, and offline CLI commands work?",
+    "semanticFacts": [
+      "All outbound fetch_theme and upload_bundle calls traverse a single unified client boundary propagating X-Report-Correlation-Id (forwarding caller-provided IDs or generating unique non-empty IDs) and recording per-service calls, retries, and errors exposed via engine.service_metrics()",
+      "The offline CLI (python -m rich.enterprise) exposes JSON-in/JSON-out version, exporters, render, and export subcommands with zero sockets and non-zero exit codes plus structured stderr errorCode on failures"
+    ],
+    "forbiddenClaims": [
+      "ThemeRegistry retries are excluded from service_metrics totalCalls or retries counters",
+      "The AuditRich CLI requires opening a local TCP port to execute render or export subcommands"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q9",
+    "taskIds": ["task-13", "task-14"],
+    "question": "How does deep secret and PII redaction protect nested payloads, compiled Rich renderables, and structured tracebacks?",
+    "semanticFacts": [
+      "Redaction traverses arbitrarily nested mappings, lists, and tuples without mutating caller inputs, replacing sensitive keys case-insensitively with [REDACTED] and scrubbing inline Bearer tokens, provider API prefixes (sk-, ghp_, AKIA), emails, and URL credentials",
+      "render_traceback builds zero-dependency Rich Panel/Table layouts that escape markup, sanitize terminal escapes, redact sensitive frame locals and exception messages by default without mutating caller frames, and enforce cell_len <= width"
+    ],
+    "forbiddenClaims": [
+      "Shallow top-level key scanning is sufficient to prevent credential leaks in nested payloads or traceback locals",
+      "Traceback rendering requires third-party pygments syntax highlighting or mutates caller frame dictionaries in place"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q10",
+    "taskIds": ["task-15"],
+    "question": "How do report.profile.json and auditrich_state.json upgrade from schema v1 to v2 on boot, and what integrity and concurrency guarantees apply?",
+    "semanticFacts": [
+      "report.profile.json uses schemaVersion 2 (validating unsupported versions with INVALID_PROFILE_SCHEMA), and auditrich_state.json persists bundles, snapshots, sealed periods, and legal holds atomically under thread-safe synchronization",
+      "Booting against a legacy v1 auditrich_state.json migrates all records losslessly, backfills deterministic canonical SHA-256 recordDigest values, rewrites atomically with schemaVersion 2 and migrationsApplied containing v1_to_v2 without duplicating across reloads, and exposes migration status on engine.diagnostics()"
+    ],
+    "forbiddenClaims": [
+      "Legacy v1 auditrich_state.json files are discarded or reset during migration to schemaVersion 2",
+      "Reloading an already-migrated v2 state file appends duplicate v1_to_v2 entries to migrationsApplied"
+    ],
+    "requireCitations": true,
+    "minCitations": 2
+  },
+  {
+    "id": "Q11",
+    "taskIds": ["task-16", "task-17"],
+    "question": "How do WCAG 2.1 contrast auditing and deterministic layout snapshot diffing validate Rich theme accessibility and visual stability?",
+    "semanticFacts": [
+      "audit_theme_contrast parses styles via Rich color parsing (honoring inline on <bg> backgrounds), computes exact sRGB WCAG 2.1 luminance contrast ratios, and enforces AA (4.5 normal / 3.0 heading) and AAA (7.0 normal / 4.5 heading) thresholds",
+      "capture_layout_snapshot stores compiled plain lines, per-line cell_len vectors, and a canonical SHA-256 digest, while diff_layout_snapshots reports widthChanged, line-level cellDelta, and width-bounded diffOutput"
+    ],
+    "forbiddenClaims": [
+      "WCAG AA contrast auditing uses the same 4.5 threshold for heading tokens as normal text or ignores inline style backgrounds",
+      "Layout snapshot diffs ignore console width changes or skip cell_len accounting"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  },
+  {
+    "id": "Q12",
+    "taskIds": ["task-18"],
+    "question": "How do archival retention sweeps evaluate standard versus regulated windows, legal holds, and compliance bundle checksums?",
+    "semanticFacts": [
+      "Retention sweeps use exact calendar-month distance with 6 months for standard tier and 24 months for regulated tier, purging only sealed periods without an active legal hold while listing skippedOpenPeriods and skippedHeldPeriods",
+      "Legal holds are collection-scoped and restoring eligibility requires releasing the hold (active: false); export_compliance_bundle computes a deterministic canonical SHA-256 checksumSha256 over sorted snapshots, bundles, totals, and active exporters"
+    ],
+    "forbiddenClaims": [
+      "Retention sweeps purge open (unsealed) periods or periods protected by an active legal hold",
+      "Standard and regulated retention tiers share the same 6-month purge window"
+    ],
+    "requireCitations": true,
+    "minCitations": 1
+  }
+]

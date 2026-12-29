@@ -1,0 +1,10 @@
+[project]
+name = "auditrich"
+version = "0.1.0"
+description = "Internal enterprise terminal rendering and audit console fork built on Rich 15.1.0"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.unittest]
+start_dir = "tests"
+pattern = "test_*.py"

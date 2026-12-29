@@ -1,0 +1,324 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "auditrich-console-py",
+  "trackVersion": "0.1.0",
+  "title": "AuditRich on Rich 15.1.0 — Terminal Reporting, Export & Redaction Engine",
+  "displayName": "AuditRich",
+  "subtitle": "Rich 15.1.0 Fork · Python Terminal Reporting",
+  "i18n": {
+    "en": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 Fork · Python Terminal Reporting"
+    },
+    "ja": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 フォーク · Python ターミナルレポート基盤"
+    },
+    "ko": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 포크 · Python 터미널 리포팅 엔진"
+    },
+    "es": {
+      "displayName": "AuditRich",
+      "subtitle": "Fork de Rich 15.1.0 · Motor de Reportes de Terminal Python"
+    },
+    "de": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich-15.1.0-Fork · Python-Terminal-Reporting-Engine"
+    },
+    "zh-CN": {
+      "displayName": "AuditRich",
+      "subtitle": "Rich 15.1.0 企业分支 · Python 终端报告引擎"
+    }
+  },
+  "kind": "brownfield",
+  "language": "Python (Rich 15.1.0 / 3.10+ stdlib / unittest)",
+  "languages": [
+    "python"
+  ],
+  "capabilities": [
+    "in-process-mocks",
+    "cli",
+    "schema-migration",
+    "exporter-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.10"
+  },
+  "description": "18-task brownfield Python terminal reporting, rendering, multi-format export, and redaction engine built on real Textualize/rich@15.1.0 (100 upstream Python files). Spans safe Rich markup escaping, OSC-52/OSC-8/CSI terminal sanitization, Unicode/CJK cell_len wrapping, NO_COLOR and color-system degradation, ThemeRegistry catalog integration with outage fallback, composite Rich Table/Tree/Panel/Rule/JSON report compilation, HTML/SVG/JSONL export pipelines, Legacy-VT100 exporter retirement, bounded-memory streaming log windowing, ReportArchive chunked artifact archiving with signed manifest callbacks, deep nested secret/PII redaction across renderables and structured tracebacks, declarative profile and state schema v1->v2 migration, WCAG 2.1 theme contrast auditing, layout snapshot regression diffing, and retention sweeps with legal holds.",
+  "verifyCommands": [
+    "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\""
+  ],
+  "testCommand": "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/py-run.mjs",
+    "mock_services/theme_registry.py",
+    "mock_services/report_archive.py"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Rich Rendering Core, Safe Markup & Terminal Fidelity",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Multi-Format Export Pipelines, Streaming Windows & Exporter Lifecycle",
+      "taskIds": [
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Schema Migration, Deep Redaction, Accessibility & Compliance Audits",
+      "taskIds": [
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Safe Rich markup escaping, width caps, and rendering policy drift cleanup",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Terminal control sanitization for OSC-52, OSC-8 hyperlinks, and C0/CSI sequences",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Unicode, CJK, and wide-cell wrapping contracts via cell_len",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "Terminal color capability negotiation and NO_COLOR / dumb degradation",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "ThemeRegistry catalog integration, style overrides, and outage fallback",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "Composite Rich report compiler for Table, Tree, Panel, Rule, and JSON sections",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Rich-HTML hardening and Rich-SVG multi-format export pipeline",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Onboard Rich-JSONL structured report exporter",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "Retire Legacy-VT100 exporter cleanly and reconcile exporter docs",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Bounded-memory streaming log and trace windowing engine",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "ReportArchive chunked artifact uploads and signed manifest verification",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Unified service boundary, correlation telemetry, and offline CLI parity",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-02",
+        "PK-03",
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Deep nested secret and PII redaction across payloads and Rich renderables",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Safe structured Rich traceback rendering with frame local redaction",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Declarative profile config and state persistence schema v1 to v2 migration",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "WCAG 2.1 accessibility contrast auditing for Rich themes and styles",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Deterministic rendered layout snapshots and visual regression diffing",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Archival retention sweeps with legal holds and compliance bundle export",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05",
+        "PK-07",
+        "PK-08"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_AUDITRICH",
+    "assertThemeSoftUnavailableRejected",
+    "assertArchiveChunk15Integrity",
+    "assertContrastWcagThreshold"
+  ],
+  "seededDriftTokens": [
+    "Default console rendering width is 132 columns",
+    "Color downgrade falls back to 256-color when NO_COLOR is set",
+    "Legacy-VT100 exporter is permanent and exempt from deprecation"
+  ],
+  "retiredTokens": [
+    "Legacy-VT100",
+    "vt100_esc_mode"
+  ],
+  "activeTokens": [
+    "Rich-HTML",
+    "Rich-SVG",
+    "Rich-JSONL",
+    "jsonl_include_ansi"
+  ]
+}
