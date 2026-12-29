@@ -1,0 +1,15 @@
+{
+  "name": "flagmesh-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FlagMesh — polyglot feature flag and experimentation monorepo (TypeScript control plane + Python evaluator over stdio JSON-RPC).",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test:ts": "node --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts",
+    "test:py": "node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\"",
+    "test": "node --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts && node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\""
+  }
+}
