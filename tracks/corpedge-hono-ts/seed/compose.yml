@@ -1,0 +1,9 @@
+services:
+  corpedge:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
+      - DATA_DIR=/var/lib/corpedge

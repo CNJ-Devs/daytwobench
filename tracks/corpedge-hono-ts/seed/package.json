@@ -1,0 +1,13 @@
+{
+  "name": "corpedge-hono",
+  "version": "5.0.3-corp.1",
+  "private": true,
+  "type": "module",
+  "description": "CorpEdge — internal enterprise API gateway fork built on Hono 5.0.3.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --import ./scripts/ts-resolve.mjs --test"
+  }
+}
