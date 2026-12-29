@@ -1,0 +1,10 @@
+[project]
+name = "relaygate"
+version = "0.1.0"
+description = "Multi-tenant offline LLM model gateway service"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.unittest]
+start_dir = "tests"
+pattern = "test_*.py"

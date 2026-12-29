@@ -1,0 +1,342 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "relaygate-py",
+  "trackVersion": "0.1.0",
+  "title": "RelayGate — Python LLM Model Router, Streaming Proxy & SQLite Gateway",
+  "displayName": "RelayGate",
+  "subtitle": "LLM Model Router & Streaming Proxy · Python Greenfield",
+  "i18n": {
+    "en": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM Model Router & Streaming Proxy · Python Greenfield"
+    },
+    "ja": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM モデルルーター＆ストリーミングプロキシ · Python グリーンフィールド"
+    },
+    "ko": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM 모델 라우터 및 스트리밍 프록시 · Python 그린필드"
+    },
+    "es": {
+      "displayName": "RelayGate",
+      "subtitle": "Enrutador LLM y Proxy Streaming · Python Greenfield"
+    },
+    "de": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM-Modellrouter & Streaming-Proxy · Python Greenfield"
+    },
+    "zh-CN": {
+      "displayName": "RelayGate",
+      "subtitle": "LLM 模型路由与流式代理网关 · Python 绿地"
+    }
+  },
+  "kind": "greenfield",
+  "language": "Python (3.9+ stdlib / unittest)",
+  "languages": [
+    "python"
+  ],
+  "capabilities": [
+    "in-process-mocks",
+    "llm-routing",
+    "streaming-sse",
+    "safety-guardrails",
+    "sqlite",
+    "ops-config",
+    "protocol-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.9"
+  },
+  "description": "19-task greenfield Python LLM routing gateway featuring capability-based model fallback chains, deterministic token/context-window guardrails, structured JSON and tool-call schema validation, SSE streaming assembly with client-abort cancellation, prompt-caching hit discounts, locked NovaLLM/GuardScan/VertexRelay in-process doubles, JSON-to-SQLite WAL storage migration, circuit breakers, shadow-eval mirroring, legacy v1 protocol retirement, synchronized routing/ops config evolution, real-time spend caps and token rate buckets, and deterministic routing-decision replay.",
+  "verifyCommands": [
+    "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\""
+  ],
+  "testCommand": "node scripts/py-run.mjs -m unittest discover -s tests -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/py-run.mjs",
+    "mock_services/nova_llm.py",
+    "mock_services/guard_scan.py",
+    "mock_services/vertex_relay.py"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Model Routing, Token/Context Guardrails & Streaming Assembly",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06",
+        "task-07"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Durability, SQLite WAL Migration & Provider Lifecycle",
+      "taskIds": [
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12",
+        "task-13",
+        "task-14"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Cost/Rate Guardrails, Ops Config Evolution & Replayable Decision Audits",
+      "taskIds": [
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18",
+        "task-19"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Project model catalog, capability routing profiles, and legacy v1 bridge",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Deterministic token estimation and context-window enforcement",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Structured JSON output and tool-call schema validation",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "SSE streaming proxy assembly and client-abort cancellation",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "Resilient NovaLLM integration and prompt-caching hit discounts",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "GuardScan batch moderation and inline safety guardrails",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Request execution log API and correlation ID propagation",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Idempotency keys, concurrent write safety, and JSON snapshot durability",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "Migrate data_dir persistence from JSON snapshots to SQLite (WAL)",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "Provider circuit breaker and rate-limit failover",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-01",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "Non-blocking shadow-eval traffic mirroring",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Unified provider adapter boundary and telemetry metrics",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-01",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Onboard VertexRelay provider adapter and cross-provider failover",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Retire legacy Nova v1 compatibility protocol cleanly",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Declarative routing and deployment ops config contract",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "Real-time per-project spend caps and token rate buckets",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-08"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Ops config evolution: Vertex-primary default and strict failover policy",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06",
+        "PK-07"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Cost-attribution and provider efficiency compliance report",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-08"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Deterministic routing-decision replay and compliance audit bundle",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02",
+        "PK-03",
+        "PK-06",
+        "PK-07",
+        "PK-08"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_RELAYGATE",
+    "assertNovaCache20CharNoCollision",
+    "assertGuardScanChunk12Integrity",
+    "assertStreamAbortSkipsDone"
+  ],
+  "seededDriftTokens": [],
+  "retiredTokens": [
+    "X-Relay-Legacy-V1",
+    "nova-v1-compat",
+    "X-Nova-Legacy-Protocol",
+    "legacy_v1_generate"
+  ],
+  "activeTokens": [
+    "X-Nova-Protocol",
+    "v2-json",
+    "X-Vertex-Api",
+    "vertex"
+  ]
+}
