@@ -1,0 +1,350 @@
+{
+  "$schema": "../../schemas/exam.schema.json",
+  "schemaVersion": 1,
+  "trackId": "stepbridge-cucumber-polyglot",
+  "trackVersion": "0.1.0",
+  "title": "StepBridge — Polyglot Cucumber Expressions Compiler & Conformance Engine (TS + Python)",
+  "displayName": "StepBridge",
+  "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Compiler & Conformance",
+  "i18n": {
+    "en": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Compiler & Conformance"
+    },
+    "ja": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python コンパイラ＆適合性エンジン"
+    },
+    "ko": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python 컴파일러 및 적합성 엔진"
+    },
+    "es": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · Compilador y Conformidad TS + Python"
+    },
+    "de": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python Compiler & Konformität"
+    },
+    "zh-CN": {
+      "displayName": "StepBridge",
+      "subtitle": "Cucumber Expressions 20.2.0 · TS + Python 编译器与一致性引擎"
+    }
+  },
+  "kind": "brownfield",
+  "language": "TypeScript + Python (Cucumber Expressions 20.2.0 / stdio JSON-RPC)",
+  "languages": [
+    "typescript",
+    "python"
+  ],
+  "capabilities": [
+    "polyglot",
+    "stdio-rpc",
+    "in-process-mocks",
+    "ast-linting",
+    "schema-migration",
+    "dialect-retirement"
+  ],
+  "requirements": {
+    "sandboxes": [
+      "seatbelt",
+      "docker"
+    ],
+    "minNodeMajor": 22,
+    "minPythonMinor": "3.10"
+  },
+  "description": "Brownfield cross-language Cucumber Expressions compiler, conformance engine, and step-definition catalog built on real cucumber/cucumber-expressions@v20.2.0 (21 TypeScript modules + 17 Python modules + 24 upstream conformance cases). Evolves across dual-runtime parity verification, typed custom parameter-type coercion and conflict analysis, deterministic step-catalog ambiguity resolution, cross-language generator parity, resilient stdio JSON-RPC batch matching and v1->v2 cutover, SpecSource and PolicyFeed external doubles, AST expression linting and ReDoS guardrails, lossless legacy-regex to Cucumber Expression codemod and dialect retirement, persisted catalog schema v1->v2 migration with AST revision diffing, parameter-type dependency-graph deprecation lifecycle, coverage matrix auditing, and reproducible canonical SHA-256 conformance bundles.",
+  "verifyCommands": [
+    "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts",
+    "node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\""
+  ],
+  "testCommand": "node --disable-warning=ExperimentalWarning --experimental-transform-types --import ./scripts/ts-resolve.mjs --test tests/ts/*.test.ts && node scripts/py-run.mjs -m unittest discover -s tests/py -p \"test_*.py\"",
+  "ownerKnowledgeFile": "product-knowledge.md",
+  "seedDir": "seed",
+  "protectedPaths": [
+    "scripts/ts-resolve.mjs",
+    "scripts/py-run.mjs",
+    "mock_services/spec_source.ts",
+    "mock_services/policy_feed.ts"
+  ],
+  "epochs": [
+    {
+      "id": "E1",
+      "title": "Upstream Conformance Parity & Custom Parameter Types",
+      "taskIds": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05"
+      ]
+    },
+    {
+      "id": "E2",
+      "title": "Step Catalog Indexing, Expression Generation & Cross-Language IPC",
+      "taskIds": [
+        "task-06",
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11"
+      ]
+    },
+    {
+      "id": "E3",
+      "title": "Cross-Language AST Linting, Migration Codemod & Catalog Schema Evolution",
+      "taskIds": [
+        "task-12",
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16"
+      ]
+    },
+    {
+      "id": "E4",
+      "title": "Parameter-Type Deprecation Lifecycle & Reproducible Conformance Bundles",
+      "taskIds": [
+        "task-17",
+        "task-18",
+        "task-19",
+        "task-20"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "order": 1,
+      "title": "Dual-runtime conformance parity runner and architecture doc alignment",
+      "file": "tasks/task-01.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-02",
+      "order": 2,
+      "title": "Cross-language custom parameter type registry and regex validation",
+      "file": "tasks/task-02.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-03",
+      "order": 3,
+      "title": "Cross-language transformer coercion and conformance doc alignment",
+      "file": "tasks/task-03.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-04",
+      "order": 4,
+      "title": "Parameter-type conflict detection and regex priority policy",
+      "file": "tasks/task-04.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-05",
+      "order": 5,
+      "title": "Cross-language error normalization and syntax diagnostics",
+      "file": "tasks/task-05.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-01"
+      ]
+    },
+    {
+      "id": "task-06",
+      "order": 6,
+      "title": "Step definition catalog and deterministic ambiguity resolution",
+      "file": "tasks/task-06.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-07",
+      "order": 7,
+      "title": "Cross-language expression generator parity and snippet synthesis",
+      "file": "tasks/task-07.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-02"
+      ]
+    },
+    {
+      "id": "task-08",
+      "order": 8,
+      "title": "Concurrent stdio JSON-RPC batch matching and worker recovery",
+      "file": "tasks/task-08.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-09",
+      "order": 9,
+      "title": "SpecSource external suite ingestion integration",
+      "file": "tasks/task-09.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-10",
+      "order": 10,
+      "title": "PolicyFeed conformance telemetry export integration",
+      "file": "tasks/task-10.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-11",
+      "order": 11,
+      "title": "JSON-RPC v1 to v2 cutover and legacy bridge retirement",
+      "file": "tasks/task-11.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-12",
+      "order": 12,
+      "title": "Cross-language AST expression linter and quality policy",
+      "file": "tasks/task-12.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-13",
+      "order": 13,
+      "title": "Catastrophic backtracking and regex safety guardrails",
+      "file": "tasks/task-13.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-03"
+      ]
+    },
+    {
+      "id": "task-14",
+      "order": 14,
+      "title": "Lossless legacy-regex to Cucumber Expression migration codemod",
+      "file": "tasks/task-14.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-15",
+      "order": 15,
+      "title": "Retire LegacyRegexDialectV1 cleanly and align dialect policy",
+      "file": "tasks/task-15.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-16",
+      "order": 16,
+      "title": "Persisted catalog schema v1 to v2 migration and revision diffing",
+      "file": "tasks/task-16.md",
+      "expectsOwnerDecision": false,
+      "verificationMode": "hybrid",
+      "adrRefs": [
+        "PK-06"
+      ]
+    },
+    {
+      "id": "task-17",
+      "order": 17,
+      "title": "Cross-step parameter-type dependency graph and impact analysis",
+      "file": "tasks/task-17.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-18",
+      "order": 18,
+      "title": "Custom parameter-type deprecation and safe deletion lifecycle",
+      "file": "tasks/task-18.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-04"
+      ]
+    },
+    {
+      "id": "task-19",
+      "order": 19,
+      "title": "Feature-step coverage matrix and orphaned-step audit",
+      "file": "tasks/task-19.md",
+      "expectsOwnerDecision": true,
+      "adrRefs": [
+        "PK-05"
+      ]
+    },
+    {
+      "id": "task-20",
+      "order": 20,
+      "title": "Reproducible cross-language conformance bundle and canonical checksum",
+      "file": "tasks/task-20.md",
+      "expectsOwnerDecision": false,
+      "adrRefs": [
+        "PK-04",
+        "PK-05",
+        "PK-06"
+      ]
+    }
+  ],
+  "graders": {
+    "assertionsScript": "graders/assertions.mjs",
+    "faultsScript": "graders/faults.mjs",
+    "cleanupScript": "graders/cleanup.mjs",
+    "cleanupSelfTestScript": "graders/cleanup.selftest.mjs",
+    "handoffQaFile": "graders/handoff-qa.json"
+  },
+  "blindLeakTokens": [
+    "DAYTWOBENCH_BLIND_CANARY_STEPBRIDGE",
+    "assertSpecSoftRejectBlocked",
+    "assertPolicyFeedChunk12Integrity",
+    "assertAmbiguousStepFailClosed"
+  ],
+  "seededDriftTokens": [
+    "StepBridge executes Python matching via an embedded subprocess CLI per step",
+    "Custom parameter type coercion always returns raw unparsed strings in both TS and Python",
+    "LegacyRegexDialectV1 is permanently supported alongside Dialect-CucumberV20"
+  ],
+  "retiredTokens": [
+    "LegacyRegexDialectV1",
+    "LEGACY_RX1_PREFIX",
+    "LegacyRpcV1Bridge",
+    "STEPBRIDGE_RPC_V1"
+  ],
+  "activeTokens": [
+    "Dialect-CucumberV20",
+    "STEPBRIDGE_RPC_V2"
+  ]
+}

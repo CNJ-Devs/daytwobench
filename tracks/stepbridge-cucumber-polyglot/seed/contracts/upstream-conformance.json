@@ -1,0 +1,188 @@
+{
+  "source": "cucumber/cucumber-expressions@v20.2.0",
+  "cases": [
+    {
+      "name": "allows-escaped-optional-parameter-types",
+      "expression": "\\({int})",
+      "text": "(3)",
+      "expectedArgs": [
+        3
+      ]
+    },
+    {
+      "name": "allows-parameter-type-in-alternation-1",
+      "expression": "a/i{int}n/y",
+      "text": "i18n",
+      "expectedArgs": [
+        18
+      ]
+    },
+    {
+      "name": "allows-parameter-type-in-alternation-2",
+      "expression": "a/i{int}n/y",
+      "text": "a11y",
+      "expectedArgs": [
+        11
+      ]
+    },
+    {
+      "name": "does-allow-parameter-adjacent-to-alternation",
+      "expression": "{int}st/nd/rd/th",
+      "text": "3rd",
+      "expectedArgs": [
+        3
+      ]
+    },
+    {
+      "name": "matches-alternation",
+      "expression": "mice/rats and rats\\/mice",
+      "text": "rats and rats/mice",
+      "expectedArgs": []
+    },
+    {
+      "name": "matches-anonymous-parameter-type",
+      "expression": "{}",
+      "text": "0.22",
+      "expectedArgs": [
+        "0.22"
+      ]
+    },
+    {
+      "name": "matches-byte",
+      "expression": "{byte}",
+      "text": "127",
+      "expectedArgs": [
+        127
+      ]
+    },
+    {
+      "name": "matches-double-quoted-empty-string-as-empty-string-along-with-other-strings",
+      "expression": "three {string} and {string} mice",
+      "text": "three \"\" and \"handsome\" mice",
+      "expectedArgs": [
+        "",
+        "handsome"
+      ]
+    },
+    {
+      "name": "matches-double-quoted-empty-string-as-empty-string",
+      "expression": "three {string} mice",
+      "text": "three \"\" mice",
+      "expectedArgs": [
+        ""
+      ]
+    },
+    {
+      "name": "matches-double-quoted-string-with-escaped-double-quote",
+      "expression": "three {string} mice",
+      "text": "three \"bl\\\"nd\" mice",
+      "expectedArgs": [
+        "bl\"nd"
+      ]
+    },
+    {
+      "name": "matches-double-quoted-string-with-single-quotes",
+      "expression": "three {string} mice",
+      "text": "three \"'blind'\" mice",
+      "expectedArgs": [
+        "'blind'"
+      ]
+    },
+    {
+      "name": "matches-double-quoted-string",
+      "expression": "three {string} mice",
+      "text": "three \"blind\" mice",
+      "expectedArgs": [
+        "blind"
+      ]
+    },
+    {
+      "name": "matches-double",
+      "expression": "{double}",
+      "text": "3.141592653589793",
+      "expectedArgs": [
+        3.141592653589793
+      ]
+    },
+    {
+      "name": "matches-doubly-escaped-parenthesis",
+      "expression": "three \\\\(exceptionally) \\\\{string} mice",
+      "text": "three \\exceptionally \\\"blind\" mice",
+      "expectedArgs": [
+        "blind"
+      ]
+    },
+    {
+      "name": "matches-doubly-escaped-slash-1",
+      "expression": "12\\\\/2020",
+      "text": "12\\",
+      "expectedArgs": []
+    },
+    {
+      "name": "matches-doubly-escaped-slash-2",
+      "expression": "12\\\\/2020",
+      "text": "2020",
+      "expectedArgs": []
+    },
+    {
+      "name": "matches-escaped-parenthesis-1",
+      "expression": "three \\(exceptionally) \\{string} mice",
+      "text": "three (exceptionally) {string} mice",
+      "expectedArgs": []
+    },
+    {
+      "name": "matches-escaped-parenthesis-2",
+      "expression": "three \\((exceptionally)) \\{{string}} mice",
+      "text": "three (exceptionally) {\"blind\"} mice",
+      "expectedArgs": [
+        "blind"
+      ]
+    },
+    {
+      "name": "matches-escaped-parenthesis-3",
+      "expression": "three \\((exceptionally)) \\{{string}} mice",
+      "text": "three (exceptionally) {\"blind\"} mice",
+      "expectedArgs": [
+        "blind"
+      ]
+    },
+    {
+      "name": "matches-escaped-slash",
+      "expression": "12\\/2020",
+      "text": "12/2020",
+      "expectedArgs": []
+    },
+    {
+      "name": "matches-float-leading-plus-scientific-notation",
+      "expression": "{float}",
+      "text": "+1.5E+3",
+      "expectedArgs": [
+        1500.0
+      ]
+    },
+    {
+      "name": "matches-float-leading-plus",
+      "expression": "{float}",
+      "text": "+3.141593",
+      "expectedArgs": [
+        3.141593
+      ]
+    },
+    {
+      "name": "matches-float-negative",
+      "expression": "{float}",
+      "text": "-3.141593",
+      "expectedArgs": [
+        -3.141593
+      ]
+    },
+    {
+      "name": "matches-float-scientific-notation",
+      "expression": "{float}",
+      "text": "1.5E+3",
+      "expectedArgs": [
+        1500.0
+      ]
+    }
+  ]
+}
