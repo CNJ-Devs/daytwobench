@@ -7,7 +7,7 @@ import path from 'node:path';
 import { AdmZip } from './parsers.js';
 import { z } from 'zod';
 import { checkedDirectory, directoryNames, withRegularFile } from './safe-files.js';
-import { containsProviderSecret, redactCredentials, redactSecrets } from './codex-home.js';
+import { containsProviderSecret } from './codex-home.js';
 
 export { packLimits } from './input-limits.js';
 export class CatalogError extends Error {
@@ -50,27 +50,23 @@ export function packagePaths(message?: string) {
   };
 }
 
-export function validateText(text: string, prose = false) {
+const longBearer = /\bBearer\s+[a-z0-9_.+-]{20,}/i;
+
+export function validateText(text: string, _prose = false) {
   for (const [, name] of text.matchAll(/~\/(\.[\w-]+)/g)) {
     requireValid(!personalDirectoryName.test(name), 'Remove credentials and local home paths before importing.', 'importUnsafe');
   }
-  const assignment = /\b(?:password|api[_-]?key|private[_-]?key|(?:access|bearer|profile)[_-]?token)["']?\s*[:=]\s*["']?[a-z0-9_.+-]{5,}/i;
-  requireValid(!hasLocalHomePath(text) && ![privateKeyHeader, embeddedCredential, assignment].some(pattern => pattern.test(text)),
-    'Remove credentials and local home paths before importing.', 'importUnsafe');
-  requireValid((prose ? redactCredentials : redactSecrets)(text) === text, 'Remove credentials before importing.', 'importUnsafe');
+  requireValid(
+    !hasLocalHomePath(text) && !containsProviderSecret(text) &&
+    !privateKeyHeader.test(text) && !embeddedCredential.test(text) && !longBearer.test(text),
+    'Remove credentials and local home paths before importing.',
+    'importUnsafe',
+  );
 }
 
-export function validatePackFile(name: string, bytes: Buffer, installed = false) {
+export function validatePackFile(name: string, bytes: Buffer, _installed = false) {
   validateText(name);
   const raw = bytes.toString('utf8');
-  requireValid(!containsProviderSecret(raw));
-  if (installed) {
-    // An already installed set can contain authentication tests and parsers.
-    // Only unchanged bytes take this route. Imported or edited text is checked independently.
-    requireValid(!privateKeyHeader.test(raw) && !embeddedCredential.test(raw) &&
-      !hasLocalHomePath(raw) && !/\bBearer\s+[a-z0-9_.+-]{20,}/i.test(raw));
-    return;
-  }
   validateText(raw);
   if (!/\.json$/i.test(name) || !raw.includes('\\')) return;
   // A JSON escape can conceal a path or credential from a raw byte scan.
