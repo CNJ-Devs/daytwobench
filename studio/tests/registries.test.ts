@@ -125,7 +125,7 @@ describe('declarative workflow registration and frozen runs', () => {
     const definition = json(file);
     const store = new WorkflowStore(root);
     for (const patch of [{ id: 'agent-default' }, { id: 'unsafe/arm' }, { pin: 'a'.repeat(64) },
-      { description: 'Bearer short' }, ...['.git/config', '../source', '.codex-home/config.toml', '/tmp/out']
+      { description: 'Bearer ' + 'a1b2c3d4e5f6g7h8i9j0' }, ...['.git/config', '../source', '.codex-home/config.toml', '/tmp/out']
         .map(mount => ({ assets: [{ source: 'assets', mount }] }))]) {
       write(file, JSON.stringify({ ...definition, ...patch }));
       await expect(store.create({ path: target })).rejects.toThrow();
@@ -375,10 +375,28 @@ describe('evaluation set imports', () => {
       expect(() => importPack({ zip }, 'exam.json')).toThrow();
     }
     for (const [name, value] of [['.env', 'private'], ['auth.json', '{}'], ['../../victim', 'bytes'],
-      ['link/../home', 'invalid'], ['data.txt', 'Bearer short'], ['data.txt', '/Users/example/private/key'],
-      ['data.txt', 'api_key="not-a-real-key"'], ['extra.json', String.raw`{"file":"\u002fUsers\u002fexample\u002fwork"}`],
-      ['extra.json', String.raw`{"pa\u0073sword":"literal-value"}`], ['EXAM.JSON', 'duplicate']]) {
+      ['link/../home', 'invalid'], ['data.txt', 'Bearer ' + 'a1b2c3d4e5f6g7h8i9j0'], ['data.txt', '/Users/example/private/key'],
+      ['data.txt', 'sk-' + 'synthetic'.repeat(3)], ['extra.json', String.raw`{"file":"\u002fUsers\u002fexample\u002fwork"}`],
+      ['extra.json', String.raw`{"key":"\u0073k-synthetic123456"}`], ['EXAM.JSON', 'duplicate']]) {
       expect(() => importPack({ files: [{ path: 'exam.json', data: encode('{}') }, { path: name, data: encode(value) }] }, 'exam.json')).toThrow();
+    }
+  });
+
+  it('allows normal source code, prose, and route examples while blocking real credentials and host paths', () => {
+    const files = [
+      { path: 'exam.json', data: encode('{}') },
+      { path: 'seed/parser.ts', data: encode('const token = tokens[current];\nconst cookie = "🍪";\nconst p = password;\npassword: c.env.PASSWORD;\nconst route = \'/users/:id\';') },
+      { path: 'seed/routes.md', data: encode('GET /home/feed\nAuthorization: Bearer <token>\nLegacyIAM bearer token introspection middleware') },
+    ];
+    expect(importPack({ files }, 'exam.json').size).toBe(files.length);
+    for (const bad of [
+      'sk-' + 'synthetic123456',
+      'Bearer ' + 'a1b2c3d4e5f6g7h8i9j0',
+      '-----BEGIN PRIVATE KEY-----',
+      '~/.ssh/id_ed25519',
+      '/Users/example/work',
+    ]) {
+      expect(() => importPack({ files: [...files, { path: 'seed/bad.txt', data: encode(bad) }] }, 'exam.json')).toThrow();
     }
   });
 });
@@ -858,7 +876,7 @@ it('rejects workflow updates and drafts whose serialized manifest fails package 
   const studio = new ScriptedCodex().studio(root);
   const saved = await studio.workflows.create({ path: example });
   const { id, assets: _, pin, ...fields } = saved;
-  const badCompat = { requiredCapabilities: ['Bearer authentication'] };
+  const badCompat = { requiredCapabilities: ['Bearer ' + 'a1b2c3d4e5f6g7h8i9j0'] };
   expect(() => studio.workflows.update(id, { ...fields, compatibility: badCompat })).toThrow();
   expect(studio.workflows.list().map(w => w.id)).toContain(id);
   studio.workflows.delete(id);

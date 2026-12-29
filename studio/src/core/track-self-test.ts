@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { directoryPack, writePack, requireValid, CatalogError, type Pack } from './packs.js';
+import { httpHomeRoute } from './patterns.js';
 import { checkoutPrefix } from '../engine/checkpoint.js';
 import { gitIsClean, initRepoFromSeed } from './git.js';
 import { outputPath } from './directory-output.js';
@@ -17,8 +18,8 @@ type Outcome = { id: Id; status: 'PASS' | 'BLOCK'; detail: string };
 
 function scan(files: Pack) {
   for (const bytes of files.values()) {
-    const text = bytes.toString('utf8').normalize('NFKC').replaceAll('\\', '/');
-    requireValid(!/(?:^|[\s"'`<>:=(\[,;{]|file:\/\/)(?:\/(?:Users|home|root|private\/(?:var|tmp)|var\/folders|tmp|Volumes)\/|[a-z]:\/|~\/|\$HOME\/)/im.test(text),
+    const text = bytes.toString('utf8').normalize('NFKC').replaceAll('\\', '/').replace(httpHomeRoute, '');
+    requireValid(!/(?:^|[\s"'`<>:=(\[,;{]|file:\/\/)(?:\/(?:Users|home|root|private\/(?:var|tmp)|var\/folders|tmp|Volumes)\/|[A-Za-z]:\/|~\/|\$HOME\/)/m.test(text),
       'Remove absolute host paths from the package.');
   }
 }

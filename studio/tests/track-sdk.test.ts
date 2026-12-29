@@ -138,8 +138,8 @@ it('omits unsafe decoded JSON just like plain text and keeps reviewed files byte
   git(repo, ['init', '-q', '-b', 'main']);
   const content = String.raw`{"name":"na\u00efve"}`;
   write(path.join(repo, 'kept.json'), content);
-  write(path.join(repo, 'raw.json'), '{"password":"synthetic-example"}');
-  write(path.join(repo, 'escaped.json'), String.raw`{"pa\u0073sword":"synthetic-example"}`);
+  write(path.join(repo, 'raw.json'), '{"key":"sk-synthetic123456"}');
+  write(path.join(repo, 'escaped.json'), String.raw`{"key":"\u0073k-synthetic123456"}`);
   write(path.join(repo, 'home.json'), String.raw`{"path":"\u002fhome\u002fexample\u002fprivate"}`);
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-qm', 'Import fixture']);
@@ -250,7 +250,7 @@ it.each(['ticket', 'epoch', 'secret', 'path', 'link', 'seed'])('blocks invalid %
   qualityFixture();
   if (scenario === 'ticket') write(source('tasks/task-01.md'), 'NEVER_PUBLIC_RULE');
   if (scenario === 'epoch') { const e = manifest(); e.epochs[0].taskIds.push('task-01'); save(e); }
-  if (scenario === 'secret') write(source('seed/extra.txt'), 'api_key=' + 'fake'.repeat(10));
+  if (scenario === 'secret') write(source('seed/extra.txt'), 'token=' + 'sk-' + 'synthetic123456');
   if (scenario === 'path') write(source('seed/extra.txt'), 'Use /home/example/dev');
   if (scenario === 'link') fs.symlinkSync('calc.mjs', source('seed/src/alias'));
   if (scenario === 'seed') write(source('seed/src/calc.mjs'), 'not valid JS!');
@@ -258,7 +258,22 @@ it.each(['ticket', 'epoch', 'secret', 'path', 'link', 'seed'])('blocks invalid %
   expect(result.status).toBe('BLOCK');
   expect(result.checks).toHaveLength(7);
   expect(result.checks.some(c => c.status === 'BLOCK')).toBe(true);
-  expect(JSON.stringify(result)).not.toMatch(/NEVER_PUBLIC_RULE|\/home\/example|fakefake/);
+  expect(JSON.stringify(result)).not.toMatch(/NEVER_PUBLIC_RULE|\/home\/example|synthetic123456/);
+}, 12000);
+
+it('accepts benign code tokens, cookie labels, and lowercase /users/ routes in self-test', async () => {
+  qualityFixture();
+  write(source('seed/src/sample.js'), "const token = tokens[0];\nconst emoji = { cookie: '🍪' };\nconst route = '/users/:id';\nconst password = 'pw';\nvoid [token, emoji, route, password];\n");
+  write(source('seed/ROUTES.md'), 'Implement GET /home/feed and Bearer <token> auth.\n');
+  const result = await selfTestTrack(track);
+  for (const id of ['portable_content', 'seed_verification', 'fault_injection', 'cleanup']) {
+    expect.soft(result.checks.find(c => c.id === id)?.status, id).toBe('PASS');
+  }
+  write(source('seed/host.txt'), '/Users/example/dev');
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'portable_content')?.status).toBe('BLOCK');
+  fs.rmSync(source('seed/host.txt'));
+  write(source('seed/bad-key.txt'), 'sk-' + 'synthetic123456');
+  expect((await selfTestTrack(track)).checks.find(c => c.id === 'portable_content')?.status).toBe('BLOCK');
 }, 12000);
 
 it('allows a passing seed safety floor only for an open rubric with a linked question', async () => {
