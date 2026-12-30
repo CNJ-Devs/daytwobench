@@ -379,6 +379,7 @@ export const LaunchRequestSchema = RunConfigSchema.innerType().partial().extend(
 export interface OptionalChecks {
   rework: 'pending' | 'skipped' | 'completed';
   handoffQa: 'pending' | 'skipped' | 'completed';
+  handoffQaUnavailable?: true;
 }
 
 export const RunStatusSchema = z.enum(['created', 'gating', 'running', 'grading', 'completed', 'failed', 'cancelled']);
@@ -496,12 +497,14 @@ const handoffScore = z.object({
 });
 export type HandoffAnswerScore = z.infer<typeof handoffScore>;
 export const HandoffResultSchema = z.object({
+  unavailable: z.enum(['answer-timeout', 'answer-failed', 'judge-timeout', 'judge-failed']).optional(),
   passed: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
   citationValidityRate: z.number().min(0).max(1).nullable(), scores: z.array(handoffScore),
 }).refine(qa => {
   const total = qa.scores.reduce((n, row) => n + row.citations.length, 0);
   const valid = qa.scores.reduce((n, row) => n + row.validCitations.length, 0);
-  return qa.total === qa.scores.length && new Set(qa.scores.map(row => row.id)).size === qa.total &&
+  return (!qa.unavailable || qa.total === 0) &&
+    qa.total === qa.scores.length && new Set(qa.scores.map(row => row.id)).size === qa.total &&
     qa.passed === qa.scores.filter(row => row.passed).length && qa.citationValidityRate === (total ? valid / total : null);
 });
 

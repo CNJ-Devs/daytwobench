@@ -156,6 +156,7 @@ export async function runBlindHandoffQa(opts: {
 
   const requests = { model: opts.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
   let failure: string | undefined;
+  let unavailable: z.infer<typeof HandoffResultSchema>['unavailable'];
   const ids = new Set(opts.qaItems.map(item => item.id));
   async function ask<T extends typeof answer | typeof score>(row: T, prompt: string) {
     const judge = row === score;
@@ -173,7 +174,8 @@ export async function runBlindHandoffQa(opts: {
       abortSignal: opts.abortSignal, codexHome: judge && opts.judgeHome || opts.codexHome, cwd, prompt, outputSchemaPath,
       model: judge ? opts.judgeModel : opts.model,
       reasoningEffort: judge ? opts.judgeReasoningEffort ?? 'medium' : opts.agentReasoningEffort ?? 'medium',
-      sandbox: 'read-only', ephemeral: true, timeoutSec: judge ? 180 : opts.timeoutSec ?? 300,
+      // The answerer inspects the checkout for the entire rubric in one turn.
+      sandbox: 'read-only', ephemeral: true, timeoutSec: judge ? 180 : opts.timeoutSec ?? 900,
       rawJsonlPath: path.join(metaDir, judge ? 'judge.jsonl' : 'qa-session.jsonl'),
     };
     // Blind judge calls already retry in modelRunner. Answers may use any agent harness.
@@ -184,7 +186,9 @@ export async function runBlindHandoffQa(opts: {
     else charge(res.usage);
     opts.abortSignal?.throwIfAborted();
     const rows = new Map<string, z.infer<T>>();
-    if (!res.ok) {
+    if (!res.ok || res.timedOut) {
+      unavailable = judge ? (res.timedOut ? 'judge-timeout' : 'judge-failed')
+        : (res.timedOut ? 'answer-timeout' : 'answer-failed');
       failure = stage + ' unavailable.';
       return rows;
     }
@@ -269,6 +273,7 @@ ${qList}`;
 
   fs.rmSync(cloneDir, { recursive: true, force: true });
   return {
+    unavailable,
     passed: scores.filter((s) => s.passed).length,
     total: scores.length,
     citationValidityRate: totalCitations > 0 ? validCitationCount / totalCitations : null,
