@@ -28,6 +28,9 @@ const planResponse = requiredResponse.extend({
     rule: z.string().trim().max(512).refine(text => !/[\r\n]|```|~~~/.test(text)),
   }).strict()).min(1),
 });
+const oraclePlanResponse = planResponse.extend({
+  groundedAnswer: requiredResponse.shape.answer.nullable().optional(),
+});
 const planSchema = responseSchema(planResponse);
 export const ORACLE_RESPONSE_SCHEMA = responseSchema(requiredResponse.extend({
   answer: z.union([requiredResponse.shape.answer, planResponse.shape.answer]),
@@ -256,7 +259,7 @@ ${JSON.stringify(data)}`;
     const result = await runBlindDecision(this.opts, owner ?? { model, reasoningEffort: 'medium' },
       schema, prompt, input.abortSignal, input.onUsage);
     usage = result.usage;
-    const review = planResponse.safeParse(result.value);
+    const review = (behaviors ? planResponse : oraclePlanResponse).safeParse(result.value);
     if (review.success || behaviors) {
       const decision = review.success && behaviors && reviewPlan(review.data, { ...data, planBehaviors: behaviors });
       if (!decision) return escalate('A human must confirm the complete proposed plan.', true);

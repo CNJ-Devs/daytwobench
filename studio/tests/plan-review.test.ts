@@ -456,6 +456,13 @@ it('never lets a native plan reviewer certify its own incomplete inventory', asy
   expect(run.exchanges.some(e => e.decisionClass === 'auto_approved')).toBe(false);
 });
 
+it('flags a plan array with null groundedAnswer as incomplete when planBehaviors is omitted', async () => {
+  const { oracle, calls } = session([{ ...review(consistent), groundedAnswer: null }]);
+  const decision = await oracle.ask({ ...context, question: 'Where can we ship?', channel: 'router', turn: 1 });
+  expect(calls[0].schema.properties).toHaveProperty('groundedAnswer');
+  expect(decision).toMatchObject({ decisionClass: 'escalate_to_human', incompletePlan: true });
+});
+
 it('requires structured coverage before approving a native plan', async () => {
   for (const question of [proposal(behaviors), 'Please approve this plan: ' + behaviors.join(' '),
     'Can I proceed with this plan?', draft + ' ' + request, proposal(behaviors) + '\n- Yes (Proceed)']) {
