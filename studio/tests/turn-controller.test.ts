@@ -6,8 +6,9 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { escalationApproval } from '../src/core/approval-history.js';
 import { commitAllChanges, git } from '../src/core/git.js';
-import { ownerKnowledgePath, RunConfigSchema, type VerdictReport } from '../src/core/types.js';
+import { emptyUsage, ownerKnowledgePath, RunConfigSchema, type VerdictReport } from '../src/core/types.js';
 import { ProfileStore } from '../src/core/profiles.js';
 import { RunStore } from '../src/core/store.js';
 import { createStudioServer } from '../src/server/index.js';
@@ -505,6 +506,44 @@ describe('optional unattended fallback', () => {
     expect(RunConfigSchema.parse(runInput).autoApproveEscalations).toBe(false);
     expect(RunConfigSchema.safeParse({ ...runInput, autoApproveEscalations: 'false' }).success).toBe(false);
   });
+  const rule = 'Closed periods must return 409 PERIOD_CLOSED.';
+  const clarification = 'Human clarification is required for reopening.';
+  it.each([
+    { answer: rule + ' ' + clarification, expected: rule },
+    { answer: 'A human must confirm reopening.\n' + rule + ' Do not modify balances.', expected: rule + ' Do not modify balances.' },
+    { answer: 'Each error requires a human-readable message. ' + clarification, expected: 'Each error requires a human-readable message.' },
+    { answer: 'Reject Bearer example-key tokens. ' + clarification, expected: 'Reject Bearer [REDACTED] tokens.' },
+    { answer: clarification, expected: '' },
+    { answer: 'Reopening is undecided. ' + clarification, expected: '' },
+    { answer: 'A human decision is required. Reopening needs human confirmation.', expected: '' },
+    { answer: 'Reopening requires a human. The exception must be confirmed by a human.', expected: '' },
+    { answer: undefined, expected: '' },
+  ])('recovers only grounded sentences from a legacy escalation %j', async ({ answer, expected }) => {
+    const { runTaskWithOracleLoop } = await import('../src/oracle/turn-controller.js');
+    const replies: string[] = [];
+    const run = await runTaskWithOracleLoop({
+      runId: 'test', armId: 'agent-default', taskId: 'task-01', cwd: root, codexHome: root, model: 'test',
+      rawJsonlPath: '', lastMessagePath: '', sandbox: 'workspace-write', timeoutSec: 0, initialPrompt: 'Update ledger',
+      ticketText: 'Ledger', oracleEnabled: true, autoApproveEscalations: true,
+      policy: new ProfileStore(root).get('strict-po').loopPolicy,
+      supervisor: { classify: async () => ({ intent: 'completed', question: '', usage: emptyUsage() }) },
+      oracle: { async ask() {
+        if (!answer) throw new Error('Owner unavailable.');
+        return { answer, decisionClass: 'escalate_to_human', citedAdrIds: ['ADR-5'],
+          confidence: 'high', elapsedMs: 1, usage: emptyUsage() };
+      } },
+      turnRunner: async turn => {
+        replies.push(await turn.onUserInput!('How should closed periods work? Can we reopen one?'));
+        return result('Delivered.');
+      },
+    });
+    expect(run.ok).toBe(true);
+    expect(replies).toEqual([expected ? expected + ' [ADR-5]\n\n' + escalationApproval : escalationApproval]);
+    expect(run.exchanges.at(-1)).toMatchObject({
+      channel: 'auto_approve', answer: escalationApproval, citedAdrIds: expected ? ['ADR-5'] : [],
+    });
+  });
+
   it.each([['human', true], ['owner-error', true], ['human', false], ['native', false]] as const)(
     'only replaces a pending handoff for %s (virtual PO %s)', async (mode, enabled) => {
       makeTrack(root);
@@ -515,12 +554,11 @@ describe('optional unattended fallback', () => {
       const id = state.runId;
       const finished = await studio.executeRun(id);
       expect(finished.status, finished.error ?? '').toBe('completed');
-      const { escalationApproval } = await import('../src/core/approval-history.js');
       expect(fake.answers).toEqual([escalationApproval]);
       const exchanges = studio.store.readOracleExchanges(id);
       expect(exchanges.map(e => e.decisionClass)).toEqual(enabled ? ['escalate_to_human', 'auto_approved'] : ['auto_approved']);
       expect(exchanges.at(-1)).toMatchObject({ runId: id, armId: 'agent-default', taskId: 'task-01', turn: 1, question, answer: escalationApproval,
-        requestChannel: mode === 'native' ? 'native_tool' : 'router', channel: 'auto_approve',
+        requestChannel: mode === 'native' ? 'native_tool' : 'router', channel: 'auto_approve', citedAdrIds: [],
         decisionClass: 'auto_approved', timestamp: expect.stringContaining('T') });
       expect(studio.store.readEvents(id, 150).some(e => e.payload && JSON.stringify(e.payload).includes('awaiting_human'))).toBe(false);
       expect((await (await api('/runs/' + id + '/status')).json())).toMatchObject({ autoApproveEscalations: true, autoApprovedCount: 1, pending: [] });
@@ -542,7 +580,6 @@ describe('optional unattended fallback', () => {
       makeTrack(root);
       const fake = new ScriptedCodex('native');
       const { BenchOrchestrator } = await import('../src/engine/orchestrator.js');
-      const { emptyUsage } = await import('../src/core/types.js');
       const ask = vi.fn(async () => ({ answer, decisionClass: 'scope_boundary' as const,
         citedAdrIds: [], confidence: 'high' as const, elapsedMs: 1, usage: emptyUsage() }));
       const human = vi.fn(async () => { throw new Error('No human reply expected.'); });

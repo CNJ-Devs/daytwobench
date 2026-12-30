@@ -210,7 +210,7 @@ describe('blind owner', () => {
       'generic deferrals', 'Never cite missing ADRs', 'ambiguous', 'escalate_to_human']) {
       expect(opts.prompt).toContain(rule);
     }
-    expect(ORACLE_RESPONSE_SCHEMA.required).toEqual(['answer', 'citedAdrIds', 'decisionClass', 'confidence']);
+    expect(ORACLE_RESPONSE_SCHEMA.required).toEqual(['answer', 'citedAdrIds', 'decisionClass', 'confidence', 'groundedAnswer']);
     expect(ORACLE_RESPONSE_SCHEMA.properties.decisionClass).toEqual({
       type: 'string',
       enum: ['explicit_adr', 'scope_boundary', 'out_of_scope_defer', 'implementation_freedom', 'escalate_to_human'],
