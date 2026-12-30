@@ -620,12 +620,15 @@ export class BenchOrchestrator {
         }
         return latest;
       }
-      state.status = signal.aborted ? 'cancelled' : 'failed';
-      state.error = message;
-      state.finishedAt = new Date().toISOString();
-      if (signal.aborted) this.settleCancelledArms(state);
-      this.store.publishRunStatus(state, { error: state.error });
-      return state;
+      // If saveState() committed the reset before throwing, record the failure on the published state
+      // instead of overwriting it with the stale pre-reset snapshot.
+      const target = preparingRetry && latest?.status === 'running' ? latest : state;
+      target.status = signal.aborted ? 'cancelled' : 'failed';
+      target.error = message;
+      target.finishedAt = new Date().toISOString();
+      if (signal.aborted) this.settleCancelledArms(target);
+      this.store.publishRunStatus(target, { error: target.error });
+      return target;
     } finally {
       this.abortControllers.delete(runId);
       sealIsolatedCodexHome(state.codexHomeDir);
