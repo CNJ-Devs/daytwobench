@@ -456,11 +456,26 @@ it('never lets a native plan reviewer certify its own incomplete inventory', asy
   expect(run.exchanges.some(e => e.decisionClass === 'auto_approved')).toBe(false);
 });
 
-it('flags a plan array with null groundedAnswer as incomplete when planBehaviors is omitted', async () => {
-  const { oracle, calls } = session([{ ...review(consistent), groundedAnswer: null }]);
-  const decision = await oracle.ask({ ...context, question: 'Where can we ship?', channel: 'router', turn: 1 });
+it.each([
+  ['null groundedAnswer', { ...review(consistent), groundedAnswer: null }],
+  ['empty groundedAnswer', { ...review(consistent), groundedAnswer: '' }],
+  ['blank groundedAnswer', { ...review(consistent), groundedAnswer: '  ' }],
+  ['empty answer array', review([])],
+  ['multiline rule', review([{ ...consistent[0], rule: ticket + '\n' + rule }])],
+  ['oversized rule', review([{ ...consistent[0], rule: 'a'.repeat(513) }])],
+])('requires human review for a plan array with %s when planBehaviors is omitted', async (_, output) => {
+  await git(cwd, ['init', '-q', '-b', 'main']);
+  const question = 'Where can we ship?';
+  const { oracle, calls, options } = session([output, { intent: 'needs_human_or_owner', question }, output, done]);
+  const decision = await oracle.ask({ ...context, question, channel: 'router', turn: 1 });
   expect(calls[0].schema.properties).toHaveProperty('groundedAnswer');
   expect(decision).toMatchObject({ decisionClass: 'escalate_to_human', incompletePlan: true });
+  const human = vi.fn(async () => 'Ship only to Canada.');
+  const run = await runTaskWithOracleLoop({ ...options, human, autoApproveEscalations: true,
+    turnRunner: async turn => result(turn.resumeThreadId ? 'Delivered.' : question) });
+  expect(run.ok).toBe(true);
+  expect(human).toHaveBeenCalledOnce();
+  expect(run.exchanges.map(row => row.channel)).toEqual(['router', 'human']);
 });
 
 it('requires structured coverage before approving a native plan', async () => {
