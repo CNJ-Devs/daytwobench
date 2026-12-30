@@ -5,7 +5,7 @@ import type { RunState } from '../types';
 export const matchesRun = (run: RunState, q: string) => [run.runId, trackLabel(run), run.trackTitle, run.meta?.name, run.config.cohortId,
   ...(run.meta?.tags ?? []), run.meta?.notes].some(v => v?.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()));
 
-export const runStatuses = ['created', 'gating', 'running', 'grading', 'completed', 'failed', 'cancelled'] as const satisfies readonly RunState['status'][];
+export const runStatuses = ['created', 'gating', 'running', 'paused', 'grading', 'completed', 'failed', 'cancelled'] as const satisfies readonly RunState['status'][];
 
 export function filterRuns(runs: RunState[], status: string, search: string, current?: RunState) {
   const visible: RunState[] = [];

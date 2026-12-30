@@ -278,6 +278,11 @@
     color: var(--foreground); background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 0 0 1px rgb(0 0 0 / 3%);
   }
   [data-slot=badge] { font-size: 11.5px; line-height: 16px; }
+  [data-paused] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .recent-row [data-paused] { max-width: min(120px, 38vw); }
+  .run-prefix:has([data-paused]) { max-width: 100%; flex-wrap: wrap; }
+  [data-slot=select-trigger]:has([data-paused]) { height: auto; min-height: 36px; }
+  [data-slot=select-value]:has([data-paused]) { -webkit-line-clamp: unset; }
   [data-tone=muted] { background: var(--muted); color: var(--ink); }
   [data-tone=success] { background: var(--success-bg); color: var(--success); }
   [data-tone=working] { background: var(--working-bg); color: var(--working); }
