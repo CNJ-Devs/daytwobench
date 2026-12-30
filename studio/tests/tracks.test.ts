@@ -28,7 +28,10 @@ vi.mock('../src/engine/orchestrator.js', () => ({
       mocks.catalog(this.tracksRoot);
     }
     listTracks = () => [];
-    store = { loadState: (runId: string) => ({ runId, ...identity }) };
+    store = {
+      loadState: (runId: string) => ({ runId, ...identity }),
+      runDir: (runId: string) => path.join(tmp, 'runs', runId),
+    };
     checkLaunchTools = async () => { };
     createRun = mocks.createRun;
     executeRun = mocks.executeRun;
@@ -43,6 +46,11 @@ vi.mock('../src/server/index.js', () => ({
   createStudioServer: () => ({ server: { listen: mocks.listen, once: mocks.once } }),
 }));
 vi.mock('../src/grader/runner.js', () => ({ gradeRun: mocks.grade }));
+vi.mock('../src/core/ownership-lock.js', () => ({ locked: (_lock: string, fn: () => unknown) => fn() }));
+vi.mock('../src/engine/detached.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/engine/detached.js')>(),
+  openRunChannel: async () => async () => { },
+}));
 
 let tmp: string;
 let root: string;
