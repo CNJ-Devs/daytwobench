@@ -238,6 +238,41 @@ it('keeps the inbox open through repeated waits and cancels without publishing a
   }
 });
 
+it('posts grounded rules and citations with an automatic approval on the same issue', async () => {
+  const ctx = armContext();
+  const db = emptyForge();
+  createIssue(db, { title: 'Ledger', body: 'Export', labels: ['type:feature', 'status:ready'] });
+  provisionForge(ctx, db);
+  const dir = forgeLayout(ctx.armDir).root;
+  const request = question + ' ' + currency;
+  const citedAdrIds = ['ADR-1', 'ADR-2'];
+  const outcome = await runTaskWithOracleLoop({
+    runId: 'test', armId: 'agent-default', taskId: 'task-01', cwd: root, codexHome: root, model: 'test',
+    rawJsonlPath: '', lastMessagePath: '', sandbox: 'workspace-write', timeoutSec: 0, initialPrompt: 'Export',
+    ticketText: 'Ledger', forge: { root: dir, rework: false }, oracleEnabled: true, autoApproveEscalations: true,
+    policy: { maxOuterTurns: 2, onCap: 'stop', maxEnvRecoveryNudges: 0, idleStallMinutes: 0 },
+    supervisor: { async classify({ message, forge }) {
+      return { intent: forge ? 'needs_human_or_owner' : 'completed', question: forge ? message : '', usage: emptyUsage() };
+    } },
+    oracle: { async ask() {
+      return { answer: 'A human must choose the currency.', groundedAnswer: productAnswer, citedAdrIds,
+        decisionClass: 'escalate_to_human', confidence: 'high', usage: emptyUsage(), elapsedMs: 1 };
+    } },
+    turnRunner: async () => {
+      updateForge(dir, store => comment(store.issues[0], request));
+      return result('Done');
+    },
+  });
+  expect(outcome.ok).toBe(true);
+  expect(readForge(dir).issues[0].comments.map(c => c.body)).toEqual([
+    request, productAnswer + ' [ADR-1, ADR-2]\n\n' + escalationApproval,
+  ]);
+  expect(outcome.exchanges).toMatchObject([
+    { channel: 'forge_issue', question: request },
+    { channel: 'auto_approve', requestChannel: 'forge_issue', citedAdrIds },
+  ]);
+});
+
 it('orders native and Forge requests across a transport retry and a resumed turn without replay', async () => {
   const ctx = armContext();
   const db = emptyForge();
