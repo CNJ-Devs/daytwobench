@@ -48,10 +48,11 @@ export function sleepGuard() {
     // Some harnesses report delegation without an agent ID or completion state.
     // In that case there is no reliable evidence that the worker has finished.
     const tool = item.type === 'tool_call' ? item.name ?? item.tool : item.type;
-    if (['agent', 'task', 'spawn_agent'].includes(String(tool).toLowerCase())) workers.add('unknown');
+    const lower = String(tool).toLowerCase();
+    if (['agent', 'task', 'spawn_agent'].includes(lower)) workers.add('unknown');
     const command = item.type === 'command_execution' && typeof item.command === 'string' ? item.command.trim() : '';
     const script = shell.exec(command)?.[2] ?? command;
-    const waiting = tool === 'sleep' || tool === 'sleep_tool' || tool === 'clock.sleep' || sleep.test(script);
+    const waiting = lower === 'sleep' || lower === 'sleep_tool' || lower === 'clock.sleep' || sleep.test(script);
     if (workers.size || (!waiting && !forgePoll(script))) { reset(); return false; }
     // Count one call even when both its start and completion are visible.
     if (item.id === undefined ? type === 'item.started' : observed.has(item.id)) return false;

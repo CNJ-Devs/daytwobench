@@ -80,6 +80,9 @@ lines.on('line', line => {
       item({ type: 'subAgentActivity', id: 'worker', agentThreadId: 'child', agentPath: 'private-provider', kind: 'started' });
       item({ type: 'collabAgentToolCall', id: 'team', tool: 'wait', prompt: 'private-provider',
         receiverThreadIds: ['child'], agentsStates: { child: { status: 'running', message: 'private-provider' } } });
+      item({ type: 'collabAgentToolCall', id: 'pending', receiverThreadIds: ['child'], agentsStates: null });
+      item({ type: 'collabAgentToolCall', id: 'finished', receiverThreadIds: null, agentsStates: { child: { status: 'completed' } } });
+      item({ type: 'collabAgentToolCall', id: 'empty' });
       notify('item/started', { item: { type: 'sleep', id: 'nap', durationMs: 5000 } });
       return done();
     }
@@ -502,6 +505,15 @@ it('forwards live sleep and worker activity without subagent messages, paths or 
   } });
   expect(events).toContainEqual({ type: 'item.completed', item: {
     type: 'collab_tool_call', id: 'team', agents_states: { child: { status: 'running' } },
+  } });
+  expect(events).toContainEqual({ type: 'item.completed', item: {
+    type: 'collab_tool_call', id: 'pending', agents_states: { child: { status: 'running' } },
+  } });
+  expect(events).toContainEqual({ type: 'item.completed', item: {
+    type: 'collab_tool_call', id: 'finished', agents_states: { child: { status: 'completed' } },
+  } });
+  expect(events).toContainEqual({ type: 'item.completed', item: {
+    type: 'collab_tool_call', id: 'empty', agents_states: {},
   } });
   expect(JSON.stringify(events)).not.toContain('private-provider');
 });

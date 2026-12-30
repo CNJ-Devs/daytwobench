@@ -15,7 +15,7 @@ import { comment, createIssue, emptyForge, readForge, readReworkForge, updateFor
 import { createReworkForge, forgeLayout, provisionForge } from '../src/forge/runtime.js';
 import { loadExamManifest } from '../src/gate/exam-gate.js';
 import { submitReply } from '../src/oracle/human-inbox.js';
-import { runTaskWithOracleLoop } from '../src/oracle/turn-controller.js';
+import { runTaskWithOracleLoop, type MultiTurnTaskOptions } from '../src/oracle/turn-controller.js';
 import { installFixtures } from './fixture-workflows.js';
 import { makeTrack, productAnswer, question, result, runInput, ScriptedCodex } from './bench-fixture.js';
 
@@ -32,6 +32,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -238,15 +239,14 @@ it('keeps the inbox open through repeated waits and cancels without publishing a
   }
 });
 
-it('orders native and Forge requests across a transport retry and a resumed turn without replay', async () => {
+function forgeLoop() {
   const ctx = armContext();
   const db = emptyForge();
   createIssue(db, { title: 'Ledger', body: 'Export', labels: ['type:feature', 'status:ready'] });
   provisionForge(ctx, db);
   const dir = forgeLayout(ctx.armDir).root;
   const post = (text: string) => updateForge(dir, store => comment(store.issues[0], text));
-  let attempts = 0;
-  const outcome = await runTaskWithOracleLoop({
+  const options: MultiTurnTaskOptions = {
     runId: 'test', armId: 'agent-default', taskId: 'task-01', cwd: root, codexHome: root, model: 'test',
     rawJsonlPath: '', lastMessagePath: '', sandbox: 'workspace-write', timeoutSec: 0, initialPrompt: 'Export',
     ticketText: 'Ledger', forge: { root: dir, rework: false }, oracleEnabled: true, backoff: { wait: async () => {} },
@@ -259,6 +259,15 @@ it('orders native and Forge requests across a transport retry and a resumed turn
       return { answer: decisions.get(question)!, decisionClass: 'scope_boundary', confidence: 'high',
         citedAdrIds: [], usage: emptyUsage(), elapsedMs: 1 };
     } },
+  };
+  return { dir, post, options };
+}
+
+it('orders native and Forge requests across a transport retry and a resumed turn without replay', async () => {
+  const { dir, post, options } = forgeLoop();
+  let attempts = 0;
+  const outcome = await runTaskWithOracleLoop({
+    ...options,
     turnRunner: async turn => {
       if (++attempts === 1) {
         post(question);
@@ -284,6 +293,88 @@ it('orders native and Forge requests across a transport retry and a resumed turn
     [1, 'forge_issue', question], [1, 'native_tool', currency], [1, 'forge_issue', format], [2, 'forge_issue', question],
   ]);
   expect(readForge(dir).issues[0].comments.map(c => c.body)).toEqual([question, productAnswer, format, 'Use ISO dates.', question, productAnswer]);
+});
+
+it.each(['disconnect', 'idle stall', 'protocol error'])('interrupts a Forge human wait on %s and replays only on recovery', async failure => {
+  const { dir, post, options } = forgeLoop();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const asked: string[] = [];
+  let interrupted: AbortSignal | undefined;
+  let attempts = 0;
+  const outcome = await runTaskWithOracleLoop({
+    ...options, oracleEnabled: false, policy: { ...options.policy, maxEnvRecoveryNudges: 1 },
+    human: async (request, signal) => {
+      asked.push(request.question);
+      if (attempts > 1) return decisions.get(request.question)!;
+      interrupted = signal;
+      return new Promise<string>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }));
+    },
+    turnRunner: async () => {
+      if (++attempts > 1) return result('Done');
+      post(question);
+      post(currency);
+      await vi.advanceTimersByTimeAsync(250);
+      if (failure === 'disconnect') throw new Error('ECONNRESET');
+      if (failure === 'idle stall') return { ...result(''), ok: false, timedOut: true, idleStalled: true };
+      return { ...result(''), ok: false, protocolError: true };
+    },
+  });
+  expect(interrupted?.aborted).toBe(true);
+  const fatal = failure === 'protocol error';
+  expect(outcome).toMatchObject({ ok: !fatal, turns: failure === 'idle stall' ? 2 : 1, cancelled: false });
+  if (fatal) expect(outcome.errors[0]).toContain('invalid events');
+  expect(attempts).toBe(fatal ? 1 : 2);
+  expect(asked).toEqual(fatal ? [question] : [question, question, currency]);
+  expect(readForge(dir).issues[0].comments.map(c => c.body)).toEqual(
+    fatal ? [question, currency] : [question, currency, productAnswer, 'Use CAD.']);
+});
+
+it('keeps usage but discards the escalation when an issue is edited during the owner call', async () => {
+  const { dir, options } = forgeLoop();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const outcome = await runTaskWithOracleLoop({
+    ...options,
+    turnRunner: async () => {
+      updateForge(dir, db => createIssue(db, { title: 'Export', body: currency, labels: ['type:feature', 'status:triage'] }));
+      return result('Done');
+    },
+    oracle: { async ask({ question, abortSignal, onUsage }) {
+      if (question.includes(currency)) {
+        onUsage!(result('').usage);
+        updateForge(dir, db => { db.issues[1].body = format; });
+        vi.advanceTimersByTime(250);
+        abortSignal!.throwIfAborted();
+      }
+      return { answer: 'Use ISO dates.', decisionClass: 'scope_boundary', confidence: 'high',
+        citedAdrIds: [], usage: result('').usage, elapsedMs: 1 };
+    } },
+  });
+  expect(outcome).toMatchObject({ ok: true, oracleTurns: 1, oracleUsage: { totalTokens: 9600 } });
+  expect(outcome.exchanges).toMatchObject([{ question: 'Export\n\n' + format, decisionClass: 'scope_boundary' }]);
+  expect(summarizeOracle(outcome.exchanges).oracle.totalQuestions).toBe(1);
+  expect(readForge(dir).issues[1].comments.map(c => c.body)).toEqual(['Use ISO dates.']);
+});
+
+it('requeues an issue once and drops replied or superseded revisions across writes', () => {
+  const { dir } = forgeLoop();
+  const conversation = forgeConversation({ root: dir, rework: false });
+  updateForge(dir, db => createIssue(db, { title: 'Export', body: currency, labels: ['type:feature', 'status:triage'] }));
+  const [original] = conversation.poll();
+  conversation.requeue(original);
+  conversation.requeue(original);
+  updateForge(dir, db => comment(db.issues[1], question));
+  const entries = conversation.poll();
+  expect(entries.map(e => e.message)).toEqual([original.message, question]);
+  conversation.requeue(original);
+  conversation.reply(entries[1], productAnswer);
+  conversation.requeue(entries[1]);
+  updateForge(dir, db => { db.issues[1].body = format; });
+  const revised = conversation.poll();
+  expect(revised.map(e => e.message)).toEqual(['Export\n\n' + format]);
+  conversation.requeue(original);
+  conversation.reply(revised[0], 'Use ISO dates.');
+  conversation.requeue(revised[0]);
+  expect(conversation.poll()).toEqual([]);
 });
 
 it('tracks equal-time repeated questions by position and confines replies to the pinned rework copy', () => {
@@ -371,21 +462,24 @@ it('withdraws a pending human question when the agent edits its issue', async ()
   } finally { studio.cancelRun(runId); await work; }
 });
 
-it('reads the new generation if another CLI write wins the race with a poll', () => {
+it('reads the new generation after three consecutive CLI writes race with a poll', () => {
   const ctx = armContext();
   provisionForge(ctx);
   const layout = forgeLayout(ctx.armDir);
   const conversation = forgeConversation({ root: layout.root, rework: false });
   updateForge(layout.root, db => createIssue(db, { title: 'Export', body: currency, labels: ['type:feature', 'status:triage'] }));
   const open = fs.openSync;
-  let replaced = false;
+  let replacements = 0;
+  let writing = false;
   vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
-    if (!replaced && file === layout.env.FORGE_STORE_PATH) {
-      replaced = true;
+    if (!writing && replacements < 3 && file === layout.env.FORGE_STORE_PATH) {
+      writing = true;
+      replacements++;
       updateForge(layout.root, db => comment(db.issues[0], format));
+      writing = false;
     }
     return open(file, flags, mode);
   });
-  expect(conversation.poll().map(e => e.message)).toEqual(['Export\n\n' + currency, format]);
+  expect(conversation.poll().map(e => e.message)).toEqual(['Export\n\n' + currency, format, format, format]);
   expect(conversation.poll()).toEqual([]);
 });

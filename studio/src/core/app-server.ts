@@ -97,9 +97,12 @@ const tracedItem = z.discriminatedUnion('type', [
   z.object({ type: z.literal('sleep'), id }),
   z.object({ type: z.literal('subAgentActivity'), id, agentThreadId: id,
     kind: z.enum(['started', 'interacted', 'interrupted', 'completed']).catch('interacted') }),
-  z.object({ type: z.literal('collabAgentToolCall'), id, receiverThreadIds: z.array(id), agentsStates: z.record(z.object({
-    status: z.enum(['running', 'pendingInit', 'completed', 'errored', 'interrupted', 'shutdown', 'notFound']).catch('running'),
-  })) }),
+  z.object({ type: z.literal('collabAgentToolCall'), id,
+    receiverThreadIds: z.array(id).nullish().transform(v => v ?? []),
+    agentsStates: z.record(z.object({
+      status: z.enum(['running', 'pendingInit', 'completed', 'errored', 'interrupted', 'shutdown', 'notFound']).catch('running'),
+    })).nullish().transform(v => v ?? {}),
+  }),
   z.object({ type: z.literal('agentMessage'), id, text: z.string(),
     phase: z.enum(['commentary', 'partial_answer', 'final_answer']).nullish() }),
   z.object({ type: z.literal('commandExecution'), id, command: z.string(), status: actionStatus, exitCode: z.number().nullable() }),

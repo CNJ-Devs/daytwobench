@@ -165,10 +165,10 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       } finally { opts.onWaitingOracle?.(false); }
       incompletePlan = !!decision.incompletePlan;
       recordOwner(decision.usage);
-      result.oracleTurns++;
-      log(buildOracleExchange(input, decision));
       checkBudget();
       active.throwIfAborted();
+      result.oracleTurns++;
+      log(buildOracleExchange(input, decision));
       if (decision.decisionClass !== 'escalate_to_human') {
         const citations = decision.citedAdrIds.length ? ` [${decision.citedAdrIds.join(', ')}]` : '';
         return redactSecrets(decision.answer.trim() + citations);
@@ -225,36 +225,32 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     result.fileChanges.push(...turn.fileChanges);
     result.warnings.push(...turn.warnings);
   };
-  // A task has one inbox and one cumulative usage receipt per service. Serialize
-  // native input and Forge decisions, including cancellation of a prior request.
-  let answers = Promise.resolve();
-  const guard = sleepGuard();
-  let pending = 0;
-  function enqueue<T>(work: () => Promise<T>) {
-    pending++;
-    const response = answers.then(work).finally(() => { pending--; guard.reset(); });
-    answers = response.then(() => undefined, () => undefined); // The caller receives the original rejection.
-    return response;
-  }
-
   async function runAttempt(run: TurnOptions, conversation?: ReturnType<typeof forgeConversation>) {
     const attempt = new AbortController();
     const active = AbortSignal.any([signal, attempt.signal]);
     const revisions = new Map<number, AbortController>();
-    guard.reset();
+    const guard = sleepGuard();
     let stalled = false;
+    // Serialize native and Forge decisions and drain them before the next attempt.
+    let answers = Promise.resolve();
+    let pending = 0;
+    function enqueue<T>(work: () => Promise<T>) {
+      pending++;
+      const response = answers.then(work).finally(() => { pending--; guard.reset(); });
+      answers = response.then(() => undefined, () => undefined); // The caller receives the original rejection.
+      return response;
+    }
     function poll() {
       if (!conversation || active.aborted) return;
       try {
         for (const entry of conversation.poll()) {
-          let request = active;
-          if (entry.index === -1) {
+          const revision = entry.index === -1 ? new AbortController() : undefined;
+          if (revision) {
             // An issue edit withdraws only that version's pending decision.
             revisions.get(entry.number)?.abort();
-            const revision = new AbortController();
             revisions.set(entry.number, revision);
-            request = AbortSignal.any([active, revision.signal]);
           }
+          const request = revision ? AbortSignal.any([active, revision.signal]) : active;
           enqueue(async () => {
             request.throwIfAborted();
             const route = await classify(entry.message, request, entry);
@@ -266,7 +262,10 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
             });
             request.throwIfAborted();
             conversation.reply(entry, reply);
-          }).catch(error => { if (!request.aborted) forgeFailure.abort(error); });
+          }).catch(error => {
+            if (attempt.signal.aborted && !revision?.signal.aborted) conversation.requeue(entry);
+            else if (!request.aborted) forgeFailure.abort(error);
+          });
         }
       } catch {
         forgeFailure.abort(new Error('Could not read the active Forge conversation.'));
@@ -292,7 +291,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         },
       });
     } finally {
-      if (!turn || turn.cancelled || turn.timedOut) attempt.abort();
+      if (!turn || !turn.ok || turn.cancelled || turn.timedOut) attempt.abort();
       // The last question can itself change during classification or a human
       // wait. Keep polling until its replacement has also drained.
       poll();

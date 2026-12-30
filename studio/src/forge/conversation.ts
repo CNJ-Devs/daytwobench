@@ -23,17 +23,34 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
   const file = path.join(root, rework ? '' : 'state', 'issues.json');
   const histories = new Map<string, Issue['comments']>();
   const requests = new Map<number, ForgeEntry>();
+  const requeued = new Set<ForgeEntry>();
+  const replied = new WeakSet<ForgeEntry>();
   let previous: fs.Stats | undefined;
 
-  function poll(retry = true): ForgeEntry[] {
+  function requeue(entry: ForgeEntry) {
+    if (!replied.has(entry)) requeued.add(entry);
+  }
+
+  function takeRequeued() {
+    // A write during backoff may have replaced an interrupted request.
+    const entries = [...requeued].filter(entry => {
+      if (entry.index === -1) return requests.get(entry.number) === entry;
+      const current = histories.get(entry.channel + '/' + entry.number)?.[entry.index];
+      return current?.body === entry.message && current.createdAt === entry.createdAt;
+    });
+    requeued.clear();
+    return entries;
+  }
+
+  function poll(retries = 3): ForgeEntry[] {
     const stat = fs.lstatSync(file);
-    if (previous && previous.ino === stat.ino && previous.mtimeMs === stat.mtimeMs && previous.size === stat.size) return [];
+    if (previous && previous.ino === stat.ino && previous.mtimeMs === stat.mtimeMs && previous.size === stat.size) return takeRequeued();
     let db;
     try { db = read(root); }
     catch (error) {
       // A concurrent rename can invalidate the CLI's check between lstat and
       // open. Retry the entire validated read only for a different generation.
-      if (retry && fs.lstatSync(file).ino !== stat.ino) return poll(false);
+      if (retries > 0 && fs.lstatSync(file).ino !== stat.ino) return poll(retries - 1);
       throw error;
     }
     const entries: ForgeEntry[] = [];
@@ -47,8 +64,10 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
         // Only issues opened during this conversation are editable requests.
         if (issue && (!prior || requests.has(number))) {
           const entry: ForgeEntry = { channel, number, index: -1, createdAt: item.createdAt, message: issueText(item), labels: item.labels };
-          if (!isDeepStrictEqual(requests.get(number), entry)) entries.push(entry);
-          requests.set(number, entry);
+          if (!isDeepStrictEqual(requests.get(number), entry)) {
+            requests.set(number, entry);
+            entries.push(entry);
+          }
         }
         if (item.comments.length < (prior?.length ?? 0)) throw new Error('Forge comment history was truncated.');
         for (let index = 0; index < item.comments.length; index++) {
@@ -63,7 +82,7 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
     db.pullRequests.forEach(visit);
     previous = stat;
     // Stable collection order breaks timestamp ties, including creation before comments.
-    return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return takeRequeued().concat(entries).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }
 
   function reply(entry: ForgeEntry, body: string) {
@@ -81,9 +100,13 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
     });
     // Fill only the exact reply. Concurrent comments leave gaps for the next
     // poll, and a replacement in the same slot must match both body and time.
-    if (posted) histories.get(channel + '/' + number)![posted.index] = posted.reply;
+    if (posted) {
+      histories.get(channel + '/' + number)![posted.index] = posted.reply;
+      replied.add(entry);
+      requeued.delete(entry);
+    }
   }
 
   poll(); // Baseline includes all host tickets and earlier conversations.
-  return { poll, reply };
+  return { poll, reply, requeue };
 }

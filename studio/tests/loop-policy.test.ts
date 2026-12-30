@@ -73,6 +73,36 @@ describe('conversation budget', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each([
+    { type: 'subagent_activity', agent_thread_id: 'child', kind: 'started' },
+    { type: 'tool_call', name: 'Task' },
+  ])('forgets an unfinished $type after a disconnect and detects mixed-case sleeps on retry', async worker => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const { run } = scripted(['completed'], {
+        backoff: { wait: async () => {} },
+        turnRunner: async turn => {
+          if (++attempts === 1) {
+            turn.onEvent!({ type: 'item.completed', item: worker });
+            throw new Error('ECONNRESET');
+          }
+          if (attempts === 2) {
+            for (let id = 0; id < 4; id++) {
+              turn.onEvent!({ type: 'item.completed', item: { type: 'tool_call', name: 'Sleep_Tool', id } });
+              vi.advanceTimersByTime(5 * 60_000);
+            }
+            expect(turn.abortSignal!.aborted).toBe(true);
+            return { ...result(''), ok: false, cancelled: true };
+          }
+          return result('Done');
+        },
+      });
+      expect(await run()).toMatchObject({ ok: true, turns: 2, cancelled: false });
+      expect(attempts).toBe(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(['sleep', 'shell', 'polling', 'short wait', 'active subagent', 'working', 'single wait'] as const)(
     'checks for a sustained polling loop during %s activity', async mode => {
       vi.useFakeTimers();
