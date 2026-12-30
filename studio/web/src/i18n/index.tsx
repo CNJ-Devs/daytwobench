@@ -179,7 +179,8 @@ export function createMessages(locale: Locale) {
   const duration = (ms: number) => ms > 60000
     ? t('minutes', { minutes: Math.floor(ms / 60000), seconds: Math.floor(ms / 1000) % 60 })
     : ms >= 1000 ? t('seconds', { seconds: num(ms / 1000) }) : ms > 0 ? t('milliseconds', { ms: num(ms) }) : '—';
-  const runLabel = (run: RunState) => `${run.meta?.name || trackLabel(run)} · ${date(run.createdAt)} · ${run.runId.slice(-6)}`;
+  const runLabel = (run: RunState, includeId = true) =>
+    [run.meta?.name || trackLabel(run), date(run.createdAt), ...(includeId ? [run.runId.slice(-6)] : [])].join(' · ');
   return { locale, t, apiLabel, checkName, checkDetail, findingText, errorMessage, dockerNotice, reason,
     statusLabel, num, tokens, date, clock, duration, runLabel };
 }
