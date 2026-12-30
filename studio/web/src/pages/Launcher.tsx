@@ -602,7 +602,7 @@ function RunRows({ runs }: { runs: RunState[] }) {
     {runs.slice(0, limit).map(r => <a className="recent-row" key={r.runId} href={href({ tab: 'live', ...runLink(r.runId) })}>
       <code>{trackLabel(r)}</code><span>{date(r.createdAt)}</span>
       <span>{t(r.config.arms.length === 1 ? 'oneArm' : 'arms', { count: num(r.config.arms.length) })}</span>
-      <Status value={r.gateStatus === 'BLOCKED' ? 'blocked' : r.status} /><ArrowUpRight aria-hidden="true" />
+      <Status value={r.gateStatus === 'BLOCKED' ? 'blocked' : r.status} pauseReason={r.pauseReason} /><ArrowUpRight aria-hidden="true" />
     </a>)}
   </div>;
 }

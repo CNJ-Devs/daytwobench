@@ -4,7 +4,8 @@ import path from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { emptyUsage, type OracleExchange, type RunState } from '../src/core/types.js';
 import { liveMetrics } from '../web/src/lib/live-metrics.js';
-import { filterRuns } from '../web/src/lib/runs.js';
+import { runRevision } from '../web/src/lib/client.js';
+import { filterRuns, runStatuses } from '../web/src/lib/runs.js';
 import { makeTrack, runInput, ScriptedCodex } from './bench-fixture.js';
 
 let sample: RunState;
@@ -65,4 +66,30 @@ test('live metrics preserve task denominators and count only recorded delivery u
   state.status = 'grading';
   arm.status = 'completed';
   expect(liveMetrics(state, [])[0]).toMatchObject({ passed: 2, total: 3, questions: 0 });
+});
+
+test('paused runs stay filterable and refresh as a single arm progresses', () => {
+  const state = structuredClone(sample);
+  const arm = state.arms['agent-default'];
+  state.status = arm.status = 'paused';
+  state.pauseReason = arm.pauseReason = 'operator';
+  state.arms.peer = { ...structuredClone(arm), armId: 'peer' };
+  expect(runStatuses).toContain('paused');
+  expect(filterRuns([sample, state], 'paused', '')).toEqual([state]);
+  const paused = runRevision(state);
+  expect(runRevision(structuredClone(state))).toBe(paused);
+  arm.tasks[0].status = 'passed';
+  const progressed = runRevision(state);
+  expect(progressed).not.toBe(paused);
+  arm.status = 'completed';
+  expect(runRevision(state)).not.toBe(progressed);
+  expect(liveMetrics(state)[1]).toMatchObject({ status: 'paused', pauseReason: 'operator' });
+});
+
+test.each([-1000, NaN, Infinity])('invalid stage time %s cannot produce an invalid comparison bar', elapsed => {
+  const state = structuredClone(sample);
+  const arm = state.arms['agent-default'];
+  arm.onboarding.elapsedMs = elapsed;
+  arm.onboarding.usage.totalTokens = elapsed;
+  expect(liveMetrics(state)[0]).toMatchObject({ elapsed: 0, tokens: 0 });
 });

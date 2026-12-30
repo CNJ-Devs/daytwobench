@@ -36,16 +36,16 @@ const states: Record<string, [string, LucideIcon]> = {
   passed: ['success', CircleCheck], completed: ['success', CircleCheck], pass: ['success', CircleCheck],
   merged: ['merged', GitMerge], closed: ['merged', CircleCheck], open: ['success', CircleDot],
   failed: ['danger', CircleX], fail: ['danger', CircleX], blocked: ['danger', CircleX], cancelled: ['muted', PauseCircle],
-  awaiting_human: ['warning', PauseCircle], waiting_oracle: ['warning', PauseCircle], warn: ['warning', AlertCircle],
+  paused: ['warning', PauseCircle], awaiting_human: ['warning', PauseCircle], waiting_oracle: ['warning', PauseCircle], warn: ['warning', AlertCircle],
   running: ['working', CircleDot], onboarding: ['working', CircleDot], grading: ['working', CircleDot], gating: ['working', CircleDot],
 };
-export function Status({ value }: { value: string }) {
+export function Status({ value, pauseReason }: { value: string; pauseReason?: RunState['pauseReason'] }) {
   const { statusLabel } = useI18n();
   if (typeof value !== 'string') return <Badge variant="secondary">—</Badge>;
   const status = value.toLowerCase();
   const [tone, Icon] = states[status] ?? ['muted', CircleDashed];
-  return <Badge variant="secondary" data-tone={tone}>
-    <Icon aria-hidden="true" />{statusLabel(value)}
+  return <Badge variant="secondary" data-tone={tone} data-paused={status === 'paused' || undefined}>
+    <Icon aria-hidden="true" />{statusLabel(value, pauseReason)}
   </Badge>;
 }
 
@@ -109,8 +109,8 @@ export const RunPicker = memo(function RunPicker({ runs, run, filterable = false
         const { trial, trials } = r.config;
         const cue = trial ? t('trialNumber', { number: num(trial) + (trials ? '/' + num(trials) : '') }) : '#' + r.runId.slice(-6);
         const value = r.gateStatus === 'BLOCKED' ? 'blocked' : r.status;
-        return { ...option, hint: [statusLabel(value), cue, r.runId].join(' · '),
-          prefix: <span className="run-prefix"><Status value={value} /><code>{cue}</code></span> };
+        return { ...option, hint: [statusLabel(value, r.pauseReason), cue, r.runId].join(' · '),
+          prefix: <span className="run-prefix"><Status value={value} pauseReason={r.pauseReason} /><code>{cue}</code></span> };
       })}
       onChange={id => navigate(runLink(id))} />
     {filterable && <Popover>

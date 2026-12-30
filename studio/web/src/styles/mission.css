@@ -44,7 +44,9 @@
   .oracle-list blockquote { border-left: 2px solid var(--input); padding-left: 11px; color: var(--ink); }
   .oracle-list footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 11px; color: var(--secondary); }
 
-  .supplement-options { display: grid; gap: 10px; padding: 8px 0; }
+  .handoff-notice { padding: 10px var(--pad); color: var(--warning); background: var(--warning-bg);
+    border-radius: var(--radius); font-size: 13px; overflow-wrap: anywhere; }
+  .supplement-options { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 10px; padding: 8px 0; }
   .supplement-options legend { font-weight: 550; }
   .supplement-options label { display: flex; align-items: center; gap: 10px; }
 

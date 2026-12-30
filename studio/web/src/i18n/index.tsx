@@ -33,16 +33,23 @@ export function createMessages(locale: Locale) {
   const errors = new Map<string, string>();
   const gateMessages = new Map<string, string>();
   const statuses = new Map<string, string>();
+  const pauses = new Map<string, string>();
   for (const key of Object.keys(en) as MessageKey[]) {
     if (key.startsWith('api.')) labels.set(en[key], messages[key]);
     if (key.startsWith('error.')) errors.set(en[key], messages[key]);
     if (key.startsWith('gate.')) gateMessages.set(en[key], messages[key]);
+    if (key.startsWith('pause.')) pauses.set(key.slice(6), messages[key]);
     if (key.startsWith('status.')) statuses.set(key.slice(7), messages[key]);
   }
   labels.set('Blind-exam leakage scan', t('api.leak'));
   gateMessages.set('The seed, tickets, product knowledge and graders are present.', t('gate.allFiles'));
   gateMessages.set(invalidTrackVersion, 'exam.json · trackVersion · ' + t('setVersionError'));
   errors.set(diagnostics.preflightTrackChanged, t('preflightTrackChanged'));
+  labels.set('human', t('humanReply'));
+  labels.set('native_tool', t('native_tool'));
+  labels.set('router', t('router'));
+  labels.set('forge_issue', t('forge_issue'));
+  labels.set('forge_pr', t('forge_pr'));
   labels.set('handoff-qa', messages['api.handoffPhase']);
   const apiLabel = (value: string) => labels.get(value) ?? value;
   const gateMessage = (value: string) => {
@@ -158,7 +165,12 @@ export function createMessages(locale: Locale) {
     if (missing) return t('requiredFiles', { files: missing[1] });
     return errors.get(value) ?? gateMessage(value);
   };
-  const statusLabel = (value: string) => statuses.get(value.toLowerCase()) ?? value;
+  const statusLabel = (value: string, pauseReason?: string) => {
+    const status = value.toLowerCase();
+    const label = statuses.get(status) ?? value;
+    const reason = status === 'paused' && pauseReason && pauses.get(pauseReason);
+    return reason ? label + ' · ' + reason : label;
+  };
 
   const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 });

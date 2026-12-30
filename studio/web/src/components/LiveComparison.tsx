@@ -20,7 +20,7 @@ export function LiveComparison({ rows, labels, activity }: {
     {!rows.length && <p>{t('noArmData')}</p>}
     {rows.map(row => <article key={row.id} className="arm-metrics">
       <div className="arm-name">
-        <ArmIcon id={row.id} /><h3>{labels.get(row.id)}</h3><Status value={row.status} />
+        <ArmIcon id={row.id} /><h3>{labels.get(row.id)}</h3><Status value={row.status} pauseReason={row.pauseReason} />
         {activity?.filter(item => item.armId === row.id).map(item =>
           <code key={item.taskId}>{item.taskId === 'onboarding' ? apiLabel(item.taskId) : item.taskId}</code>)}
       </div>
@@ -28,7 +28,7 @@ export function LiveComparison({ rows, labels, activity }: {
         <Metric label={t('tasksPassed')} value={row.passed} max={row.total}
           text={num(row.passed) + ' / ' + num(row.total)} />
         <Metric label={t('agentOwnerTokens')} value={row.tokens} max={tokens} text={num(row.tokens)} />
-        <Metric label={t('elapsedTime')} value={row.elapsed} max={elapsed}
+        <Metric label={t('recordedStageTime')} value={row.elapsed} max={elapsed}
           text={row.elapsed ? duration(row.elapsed) : t('seconds', { seconds: num(0) })} />
         <Metric label={t('ownerQuestions')} value={row.questions} max={questions}
           text={row.questions === undefined ? '—' : num(row.questions)} />

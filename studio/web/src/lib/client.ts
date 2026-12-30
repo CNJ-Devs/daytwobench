@@ -167,7 +167,10 @@ export function useAction<T = void>() {
 }
 
 export function runRevision(run: RunState) {
-  return JSON.stringify([run.status, run.hasVerdict, run.verdictSha256, run.finishedAt]);
+  // A sibling can finish between catalog refreshes while the run stays paused.
+  const paused = run.status === 'paused' && Object.values(run.arms).map(arm =>
+    [arm.armId, arm.status, arm.pauseReason, arm.onboarding.status, arm.tasks.map(task => task.status)]);
+  return JSON.stringify([run.status, run.hasVerdict, run.verdictSha256, run.finishedAt, run.pauseReason, paused]);
 }
 
 // Only read-only queries belong here. Repeating a mutation on refresh is unsafe.
