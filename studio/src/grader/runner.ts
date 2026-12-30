@@ -131,8 +131,10 @@ function computeFairnessChecks(state: RunState, manifest: ExamManifest, verdicts
     arm: armId, refs: ratio(forge.refs), evidence: ratio(forge.evidence), closed: ratio(forge.autoClosed),
   })));
 
-  const missing = state.optionalChecks.handoffQa === 'completed' ? verdicts.filter(v => !v.handoffQa.total) : [];
-  add(6, auditEn.handoff, missing.map(v => interpolate(auditEn.noScores, { arm: v.armId })), [auditEn.checks]);
+  const missing = state.optionalChecks.handoffQa === 'completed' || state.optionalChecks.handoffQaUnavailable
+    ? verdicts.filter(v => !v.handoffQa.total) : [];
+  const unavailable = missing.flatMap(v => v.handoffQa.unavailable ? [v.armId + ': ' + v.handoffQa.unavailable] : []);
+  add(6, auditEn.handoff, missing.map(v => interpolate(auditEn.noScores, { arm: v.armId })), [auditEn.checks, ...unavailable]);
 
   if (manifest.protectedPaths.length) {
     const issues = arms.flatMap(arm => (arm.protectedViolations ?? []).map(file => arm.armId + ': ' + file));
@@ -320,7 +322,8 @@ async function gradeOwned(opts: GradeOptions): Promise<VerdictReport> {
   if (!preserveDelivery) opts.abortSignal?.addEventListener('abort', cancel, { once: true });
   try {
     const keepSupplement =
-      ((state.integrityFailures?.length || !state.config.handoffQaEnabled) && state.optionalChecks.handoffQa === 'completed') ||
+      ((state.integrityFailures?.length || !state.config.handoffQaEnabled) &&
+        (state.optionalChecks.handoffQa === 'completed' || state.optionalChecks.handoffQaUnavailable)) ||
       ((state.integrityFailures?.length || !state.config.reworkEnabled || !state.config.maxReworkRounds) && state.optionalChecks.rework === 'completed');
     const emptyEarly = preserveDelivery && !state.hasVerdict &&
       (state.resumedFrom?.length || !fs.existsSync(path.join(verdict, 'results.json')));
@@ -752,11 +755,8 @@ async function evaluate(opts: GradeOptions, state: RunState,
     }
 
     let handoffUsage = keepQa ? saved?.cost.handoffUsage : undefined;
-    let handoffQa = (keepQa && headCommit ? saved?.handoffQa : undefined) ?? {
-      passed: 0,
-      total: 0,
-      citationValidityRate: null as number | null,
-      scores: [] as ArmVerdict['handoffQa']['scores'],
+    let handoffQa: ArmVerdict['handoffQa'] = (keepQa && (headCommit || saved?.handoffQa.unavailable) ? saved?.handoffQa : undefined) ?? {
+      passed: 0, total: 0, citationValidityRate: null, scores: [],
     };
     opts.abortSignal?.throwIfAborted();
     if (keepQa && headCommit && (handoffQa.total || prior?.optionalChecks.handoffQa === 'completed') &&
@@ -765,12 +765,19 @@ async function evaluate(opts: GradeOptions, state: RunState,
     }
     if (runQa && !compromised() && headCommit && qaItems.length > 0) {
       progress('handoff-qa');
+      const model = runModel(runDir, state, state.config.model);
+      const effort = defaultJudgeEffort(model);
+      // Bridges and external harnesses read the pinned parameters directly.
+      const answerState = model.paramsSchema.properties.reasoningEffort && effort ? {
+        ...state, config: { ...state.config, reasoningEffort: effort,
+          modelParams: { ...state.config.modelParams, reasoningEffort: effort } },
+      } : state;
       const qaOut = await runBlindHandoffQa({
         abortSignal: opts.abortSignal,
         codexHome: state.codexHomeDir, judgeHome,
-        model: state.config.model, agentReasoningEffort: state.config.reasoningEffort,
+        model: state.config.model, agentReasoningEffort: effort,
         judgeModel: plan.judgeModel, judgeReasoningEffort: plan.judgeEffort,
-        answerRunner: runModelRunner(state, runDir, opts.dependencies?.turnRunner, true, armId),
+        answerRunner: runModelRunner(answerState, runDir, opts.dependencies?.turnRunner, true, armId),
         judgeRunner: runModelRunner(state, runDir, opts.dependencies?.turnRunner),
         srcRepoDir: armState.repoDir,
         headCommit,
@@ -781,7 +788,7 @@ async function evaluate(opts: GradeOptions, state: RunState,
           runHarness(runDir, state).displayName, state.harness, state.config.model],
       });
       handoffUsage = qaOut.requests;
-      handoffQa = {
+      handoffQa = qaOut.unavailable ? { ...handoffQa, unavailable: qaOut.unavailable } : {
         passed: qaOut.passed,
         total: qaOut.total,
         citationValidityRate: qaOut.citationValidityRate,
@@ -905,6 +912,11 @@ async function evaluate(opts: GradeOptions, state: RunState,
 
   const verdicts = [...observations.keys()];
   const armVerdicts = Object.fromEntries(verdicts.map(verdict => [verdict.armId, verdict]));
+  if (verdicts.some(v => v.handoffQa.unavailable)) {
+    // The grade endpoint accepts a supplemental retry only for a skipped check.
+    checksPerformed.handoffQa = 'skipped';
+    checksPerformed.handoffQaUnavailable = true;
+  }
   for (const [verdict, extra] of observations) {
     const hasHead = !!verdict.evaluatedHead;
     verdict.metrics = catalog.collect(verdict, extra, !hasHead, !!manifest.graders.cleanupScript && hasHead);
@@ -928,7 +940,7 @@ async function evaluate(opts: GradeOptions, state: RunState,
   if (checksPerformed.rework === 'completed') {
     proof.reworkBudget = runRework ? { maxRounds: rounds } : prior!.provenance.reworkBudget;
   }
-  if (checksPerformed.handoffQa === 'completed') {
+  if (checksPerformed.handoffQa === 'completed' || checksPerformed.handoffQaUnavailable) {
     if (runQa) {
       proof.handoffJudge = { model: plan.judgeModel, reasoningEffort: judgeHome ? 'default' : plan.judgeEffort };
     } else if (keepQa && prior?.provenance.handoffJudge) proof.handoffJudge = prior.provenance.handoffJudge;

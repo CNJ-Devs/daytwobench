@@ -605,6 +605,18 @@ it('distinguishes an attempted semantic audit from an offline review', async () 
     .toMatchObject({ status: 'BLOCKED', llmAuditRan: false, llmAuditAttempted: true });
 });
 
+it('uses medium effort for the standalone catalog gate even when the model defaults to persistent', async () => {
+  const { checkCatalogTrack } = await import('../src/gate/exam-gate.js');
+  const { ModelStore } = await import('../src/core/models.js');
+  const models = new ModelStore(tmp);
+  const model = 'gpt-6.3-astra';
+  expect(models.resolve(model).paramsSchema.properties.reasoningEffort.default).toBe('persistent');
+  mocks.turn.mockResolvedValue({ ok: true, usage: emptyUsage(), finalMessage: JSON.stringify({ status: 'PASS', findings: [] }) });
+  expect((await checkCatalogTrack(models, dir, 'sample', { model })).status).toBe('PASS');
+  expect(mocks.home).toHaveBeenCalledWith(expect.objectContaining({ model, reasoningEffort: 'medium' }));
+  expect(mocks.turn).toHaveBeenCalledWith(expect.objectContaining({ model, reasoningEffort: 'medium', timeoutSec: 240 }));
+});
+
 it('rejects harness models upfront and avoids Codex home setup for http-adapter models in checkCatalogTrack', async () => {
   const { checkCatalogTrack } = await import('../src/gate/exam-gate.js');
   const { ModelStore } = await import('../src/core/models.js');

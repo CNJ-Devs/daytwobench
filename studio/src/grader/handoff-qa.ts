@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { retryTurn } from '../core/backoff.js';
-import { codexHarness, type TurnOptions, type TurnRunner } from '../core/harness.js';
+import { codexHarness, type TurnOptions, type TurnResult, type TurnRunner } from '../core/harness.js';
 import { execFileSync } from 'node:child_process';
 import { checkoutPrefix } from '../engine/checkpoint.js';
 import { gitDatabase, gitEvidenceEnv } from '../core/git.js';
@@ -156,6 +156,7 @@ export async function runBlindHandoffQa(opts: {
 
   const requests = { model: opts.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
   let failure: string | undefined;
+  let unavailable: z.infer<typeof HandoffResultSchema>['unavailable'];
   const ids = new Set(opts.qaItems.map(item => item.id));
   async function ask<T extends typeof answer | typeof score>(row: T, prompt: string) {
     const judge = row === score;
@@ -173,21 +174,35 @@ export async function runBlindHandoffQa(opts: {
       abortSignal: opts.abortSignal, codexHome: judge && opts.judgeHome || opts.codexHome, cwd, prompt, outputSchemaPath,
       model: judge ? opts.judgeModel : opts.model,
       reasoningEffort: judge ? opts.judgeReasoningEffort ?? 'medium' : opts.agentReasoningEffort ?? 'medium',
-      sandbox: 'read-only', ephemeral: true, timeoutSec: judge ? 180 : opts.timeoutSec ?? 300,
+      // The answerer inspects the checkout for the entire rubric in one turn.
+      sandbox: 'read-only', ephemeral: true, timeoutSec: judge ? 180 : opts.timeoutSec ?? 900,
       rawJsonlPath: path.join(metaDir, judge ? 'judge.jsonl' : 'qa-session.jsonl'),
     };
-    // Blind judge calls already retry in modelRunner. Answers may use any agent harness.
-    const charge = (usage: typeof requests.answer) => { requests.answer = addUsage(requests.answer, usage); };
-    const res = judge ? await runner(input) :
-      await retryTurn(runner, { ...input, onInterruptedUsage: charge }, partial => charge(partial.usage));
-    if (judge) requests.judge = res.usage;
-    else charge(res.usage);
-    opts.abortSignal?.throwIfAborted();
     const rows = new Map<string, z.infer<T>>();
-    if (!res.ok) {
+    function failed(timedOut: boolean) {
+      unavailable = judge ? (timedOut ? 'judge-timeout' : 'judge-failed')
+        : (timedOut ? 'answer-timeout' : 'answer-failed');
       failure = stage + ' unavailable.';
       return rows;
     }
+    // modelRunner reports cumulative judge usage, including on its final
+    // receipt. The answer harness reports each interrupted attempt separately.
+    const charge = (usage: typeof requests.answer) => {
+      if (judge) requests.judge = usage;
+      else requests.answer = addUsage(requests.answer, usage);
+    };
+    input.onInterruptedUsage = charge;
+    let res: TurnResult;
+    try {
+      res = judge ? await runner(input) : await retryTurn(runner, input, partial => charge(partial.usage));
+    } catch (error) {
+      opts.abortSignal?.throwIfAborted();
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      return failed(error instanceof Error && error.name === 'TimeoutError');
+    }
+    charge(res.usage);
+    opts.abortSignal?.throwIfAborted();
+    if (!res.ok || res.timedOut || res.cancelled || res.protocolError) return failed(res.timedOut);
     // Neither parser exceptions nor untrusted model output belong in diagnostics.
     let value: unknown;
     try { value = JSON.parse(res.finalMessage); }
@@ -269,6 +284,7 @@ ${qList}`;
 
   fs.rmSync(cloneDir, { recursive: true, force: true });
   return {
+    unavailable,
     passed: scores.filter((s) => s.passed).length,
     total: scores.length,
     citationValidityRate: totalCitations > 0 ? validCitationCount / totalCitations : null,
