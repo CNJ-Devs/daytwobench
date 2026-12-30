@@ -88,10 +88,31 @@ describe('plan sign-off at the conversation boundary', () => {
     } });
     expect(run.ok).toBe(true);
     expect(calls[1].schema.properties.groundedAnswer).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
+    expect(calls[1].prompt).toContain('Set groundedAnswer to null for wholly unresolved questions');
     expect(prompts.slice(1)).toEqual([rule + ' [ADR-12]\n\n' + escalationApproval]);
     expect(run.exchanges).toMatchObject([
       { channel: 'router', answer, decisionClass: 'escalate_to_human' },
       { channel: 'auto_approve', requestChannel: 'router', citedAdrIds: ['ADR-12'] },
+    ]);
+  });
+
+  it('forwards only approval when the owner explicitly returns no grounded constraints', async () => {
+    fs.writeFileSync(ownerAdrPath, '## ADR-001 · Imports\n\nReject invalid imports.');
+    const question = 'Must a batch import be atomic?';
+    const answer = 'The ticket does not specify batch atomicity. A human must decide.';
+    const { options } = session([{ intent: 'needs_human_or_owner', question },
+      { ...review(answer, ['ADR-001'], 'escalate_to_human'), groundedAnswer: null }, done]);
+    const prompts: string[] = [];
+    const run = await runTaskWithOracleLoop({ ...options, ticketText: 'Reject invalid imports.',
+      autoApproveEscalations: true, turnRunner: async turn => {
+        prompts.push(turn.prompt);
+        return result(turn.resumeThreadId ? 'Delivered.' : question);
+      } });
+    expect(run.ok).toBe(true);
+    expect(prompts.slice(1)).toEqual([escalationApproval]);
+    expect(run.exchanges).toMatchObject([
+      { channel: 'router', answer, decisionClass: 'escalate_to_human', citedAdrIds: ['ADR-001'] },
+      { channel: 'auto_approve', answer: escalationApproval, citedAdrIds: [] },
     ]);
   });
 
@@ -290,6 +311,7 @@ describe('plan sign-off at the conversation boundary', () => {
     expect(owner.prompt).toMatch(/product-visible behavior.*conflict.*unresolved.*consistent/s);
     expect(owner.schema.properties.answer.type).toBe('array');
     expect(owner.schema.properties).not.toHaveProperty('groundedAnswer');
+    expect(owner.prompt).not.toContain('groundedAnswer');
     expect(owner.data).toEqual({ productKnowledge: knowledge, currentTicket: ticket,
       question: draft + ' ' + request, planBehaviors: behaviors });
     expect(run.exchanges).toHaveLength(1);
@@ -993,7 +1015,7 @@ describe('Cycle Q regression tests', () => {
     });
   });
 
-  it('keeps ORACLE_RESPONSE_SCHEMA compliant with OpenAI strict mode and normalizes groundedAnswer: null', async () => {
+  it('keeps ORACLE_RESPONSE_SCHEMA compliant with OpenAI strict mode and preserves groundedAnswer: null', async () => {
     const { ORACLE_RESPONSE_SCHEMA, CodexOwnerOracle } = await import('../src/oracle/owner-oracle.js');
     const assertStrict = (node: unknown) => {
       if (!node || typeof node !== 'object') return;
@@ -1027,6 +1049,6 @@ describe('Cycle Q regression tests', () => {
       ticketText: 'Reject invalid imports.',
     });
     expect(decision.decisionClass).toBe('escalate_to_human');
-    expect(decision.groundedAnswer).toBeUndefined();
+    expect(decision.groundedAnswer).toBeNull();
   });
 });

@@ -203,7 +203,9 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     }
     if (opts.autoApproveEscalations === true && !incompletePlan) {
       active.throwIfAborted();
-      const grounded = escalation && (escalation.groundedAnswer?.trim() || legacyConstraints(escalation.answer));
+      const grounded = escalation
+        ? (escalation.groundedAnswer !== undefined ? (escalation.groundedAnswer?.trim() || '') : legacyConstraints(escalation.answer))
+        : '';
       const citedAdrIds = grounded && escalation ? escalation.citedAdrIds : [];
       // The audit records the fixed approval separately from the owner's rules.
       log({ ...inputForLog(input), channel: 'auto_approve', requestChannel: channel, answer: escalationApproval,
