@@ -93,6 +93,16 @@ export type NativeUsage = { previous?: { threadId: string; total: z.infer<typeof
 const actionStatus = z.enum(['inProgress', 'completed', 'failed', 'declined']);
 const tracedItem = z.discriminatedUnion('type', [
   z.object({ type: z.literal('contextCompaction'), id }),
+  // Only activity is needed here. Worker prompts, messages and paths are private.
+  z.object({ type: z.literal('sleep'), id }),
+  z.object({ type: z.literal('subAgentActivity'), id, agentThreadId: id,
+    kind: z.enum(['started', 'interacted', 'interrupted', 'completed']).catch('interacted') }),
+  z.object({ type: z.literal('collabAgentToolCall'), id,
+    receiverThreadIds: z.array(id).nullish().transform(v => v ?? []),
+    agentsStates: z.record(z.object({
+      status: z.enum(['running', 'pendingInit', 'completed', 'errored', 'interrupted', 'shutdown', 'notFound']).catch('running'),
+    })).nullish().transform(v => v ?? {}),
+  }),
   z.object({ type: z.literal('agentMessage'), id, text: z.string(),
     phase: z.enum(['commentary', 'partial_answer', 'final_answer']).nullish() }),
   z.object({ type: z.literal('commandExecution'), id, command: z.string(), status: actionStatus, exitCode: z.number().nullable() }),
@@ -106,10 +116,16 @@ function execItem(raw: { type: string }) {
   if (type === 'mcpToolCall' || type === 'dynamicToolCall') {
     return { id: z.object({ id }).parse(raw).id, type: type === 'mcpToolCall' ? 'mcp_tool_call' : 'tool_call' };
   }
-  if (!['agentMessage', 'commandExecution', 'fileChange', 'contextCompaction'].includes(type)) return;
+  if (!tracedItem.optionsMap.has(type)) return;
   const item = tracedItem.parse(raw);
   switch (item.type) {
-    case 'contextCompaction': return item;
+    case 'contextCompaction': case 'sleep': return item;
+    case 'subAgentActivity':
+      return { id: item.id, type: 'subagent_activity', agent_thread_id: item.agentThreadId, kind: item.kind };
+    case 'collabAgentToolCall': {
+      const pending = Object.fromEntries(item.receiverThreadIds.map(key => [key, { status: 'running' }]));
+      return { id: item.id, type: 'collab_tool_call', agents_states: { ...pending, ...item.agentsStates } };
+    }
     case 'agentMessage':
       if (!item.phase || item.phase === 'final_answer') return { id: item.id, type: 'agent_message', text: item.text };
       return;
@@ -345,7 +361,8 @@ export async function runAppServerTurn(
       if (!value || completed.has(value.id) || deferred.has(value.id)) return;
       // Starts report work immediately and can retire a queued answer.
       if (done || value.type !== 'agent_message') trackReply(value);
-      if (!done || (!deferred.size && value.type !== 'command_execution')) return item(value, done);
+      if (!done || (!deferred.size && value.type !== 'command_execution') ||
+          ['sleep', 'subagent_activity', 'collab_tool_call'].includes(value.type)) return item(value, done);
       // Keep completions behind the first command until its position is known.
       // A complete snapshot must fit in one frame. Fall back to live order
       // for a longer stream instead of retaining an unbounded queue.

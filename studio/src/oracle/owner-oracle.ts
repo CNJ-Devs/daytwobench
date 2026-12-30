@@ -4,7 +4,7 @@ import type { TurnRunner } from '../core/harness.js';
 import type { Profile } from '../core/profiles.js';
 import { readLocalFile } from '../core/safe-files.js';
 import { responseSchema } from '../core/structured-output.js';
-import { emptyUsage, DecisionConfidence, OwnerDecisionClass, type ArmId, type OracleExchange, type TokenUsage } from '../core/types.js';
+import { emptyUsage, DecisionConfidence, OwnerDecisionClass, type ArmId, type OracleExchange, type RequestChannel, type TokenUsage } from '../core/types.js';
 import { containsClause, matchesClause, nativeBehaviors, parseProse, runBlindDecision } from './turn-supervisor.js';
 
 const ownerResponse = z.object({
@@ -34,7 +34,7 @@ export interface OracleAskInput {
   armId: ArmId;
   taskId: string;
   turn: number;
-  channel: 'native_tool' | 'router';
+  channel: RequestChannel;
   question: string;
   planBehaviors?: string[];
   ticketText: string;
@@ -223,7 +223,7 @@ export class CodexOwnerOracle implements OracleBackend {
       ...finish({ answer, citedAdrIds: [], decisionClass: 'escalate_to_human', confidence: 'medium' }),
       ...(incomplete && { incompletePlan: true }),
     });
-    if (input.channel === 'router' && !behaviors?.length && (behaviors || nativeBehaviors(question) !== undefined)) {
+    if (input.channel !== 'native_tool' && !behaviors?.length && (behaviors || nativeBehaviors(question) !== undefined)) {
       return escalate('A human must confirm what the proposed plan would change.', true);
     }
     if (!this.knowledge?.trim()) return escalate('A human must resolve this question because product knowledge is unavailable.');

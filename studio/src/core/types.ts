@@ -199,7 +199,8 @@ export const OwnerDecisionClass = z.enum([
 ]);
 
 export const DecisionConfidence = z.enum(['high', 'medium']);
-const requestChannel = z.enum(['native_tool', 'router']);
+const requestChannel = z.enum(['native_tool', 'router', 'forge_issue', 'forge_pr']);
+export type RequestChannel = z.infer<typeof requestChannel>;
 const ownerExchange = z.object({
   runId: z.string(),
   armId: ArmIdSchema,
