@@ -71,7 +71,8 @@ export function canRetryArm(run: RunState, armId: string, hasReworkRounds?: (arm
 
 // Human replies and unattended decisions do not represent additional Oracle requests.
 export const isOracleQuestion = (entry: OracleExchange) =>
-  (entry.channel === 'router' || entry.channel === 'native_tool') && !entry.localOnly;
+  (entry.channel === 'router' || entry.channel === 'native_tool' ||
+    entry.channel === 'forge_issue' || entry.channel === 'forge_pr') && !entry.localOnly;
 
 export function pendingQuestions(run: RunState) {
   return Object.values(run.arms ?? {}).flatMap(arm => !arm?.onboarding || !Array.isArray(arm.tasks) ? [] :

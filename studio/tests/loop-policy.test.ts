@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deadlines, probeTimeout, spawnManaged } from '../src/core/process.js';
 import { emptyUsage } from '../src/core/types.js';
+import { sleepGuard } from '../src/oracle/sleep-guard.js';
 import { runTaskWithOracleLoop, type MultiTurnTaskOptions } from '../src/oracle/turn-controller.js';
 import type { TurnIntent } from '../src/oracle/turn-supervisor.js';
 import { productAnswer, question, result } from './bench-fixture.js';
@@ -24,6 +25,61 @@ function scripted(intents: TurnIntent[], options: Partial<MultiTurnTaskOptions> 
 }
 
 describe('conversation budget', () => {
+  it('starts a fresh wait window after the last worker finishes and counts each sleep tool call once', () => {
+    vi.useFakeTimers();
+    try {
+      const guard = sleepGuard();
+      const activity = (agent_thread_id: string, kind: string) => guard.stalled({ type: 'item.completed',
+        item: { type: 'subagent_activity', agent_thread_id, kind } });
+      const wait = (id: number) => {
+        const item = { type: 'tool_call', name: 'sleep_tool', id };
+        const stalled = guard.stalled({ type: 'item.started', item });
+        vi.advanceTimersByTime(8 * 60_000);
+        expect(guard.stalled({ type: 'item.completed', item })).toBe(false);
+        return stalled;
+      };
+      activity('one', 'started');
+      activity('two', 'started');
+      activity('one', 'completed');
+      for (let id = 0; id < 5; id++) expect(wait(id)).toBe(false);
+      activity('two', 'completed');
+      for (let id = 5; id < 8; id++) expect(wait(id)).toBe(false);
+      expect(wait(8)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['sleep', 'shell', 'polling', 'short wait', 'active subagent', 'working', 'single wait'] as const)(
+    'checks for a sustained polling loop during %s activity', async mode => {
+      vi.useFakeTimers();
+      try {
+        let interrupted = false;
+        const { run } = scripted(['completed'], { turnRunner: async turn => {
+          if (turn.resumeThreadId) {
+            expect(turn.prompt).toContain('retry');
+            return result('Done');
+          }
+          const emit = (item: object) => turn.onEvent!({ type: 'item.completed', item });
+          if (mode === 'active subagent') emit({ type: 'collab_tool_call', tool: 'spawn_agent',
+            agents_states: { worker: { status: 'running' } } });
+          for (let id = 0; id < 8; id++) {
+            if (mode === 'working') emit({ type: 'command_execution', command: 'node --test' });
+            if (mode !== 'polling' && (mode !== 'single wait' || id === 0)) {
+              emit(mode === 'shell' ? { type: 'command_execution', command: "/bin/sh -lc 'sleep 180'" } : { type: 'sleep', id });
+            }
+            if (turn.abortSignal?.aborted) { interrupted = true; break; }
+            vi.advanceTimersByTime(mode === 'short wait' ? 5_000 : 180_000);
+            if (mode !== 'single wait') emit({ type: 'command_execution', command: 'node "$FORGE_CLI" issue view 1' });
+            if (turn.abortSignal?.aborted) { interrupted = true; break; }
+          }
+          return { ...result('Working'), ok: !interrupted, cancelled: interrupted };
+        } });
+        const deadlock = mode === 'sleep' || mode === 'shell' || mode === 'polling';
+        expect(await run()).toMatchObject({ ok: true, cancelled: false, turns: deadlock ? 2 : 1, oracleTurns: 0 });
+        expect(interrupted).toBe(deadlock);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally { vi.useRealTimers(); }
+    });
+
   it('sends exactly one handoff turn at the cap and accepts a verified finish', async () => {
     const { prompts, run } = scripted(['needs_continue', 'completed'], { policy: { ...policy, maxOuterTurns: 1 } });
     expect(await run()).toMatchObject({ ok: true, turns: 2, timedOut: false });

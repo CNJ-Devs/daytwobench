@@ -505,6 +505,10 @@ export function updateForge(scriptDir, fn) {
   return transaction(() => livePath(scriptDir), fn);
 }
 
+export function updateReworkForge(scriptDir, fn) {
+  return transaction(() => cliPath(directory(scriptDir), true), fn);
+}
+
 // Host receipts bind the exact publication. Comments and timestamps may
 // evolve afterward, but editing a checked title or body invalidates its proof.
 export function receiptFor(pr, mergeCommitSha) {
@@ -560,7 +564,7 @@ function argumentsFor(argv) {
   return { group, action, flags, id };
 }
 
-function comment(item, body) {
+export function comment(item, body) {
   requireThat(nonempty(body), 'Non-empty --body required');
   touch(item, body.trim());
   return item;

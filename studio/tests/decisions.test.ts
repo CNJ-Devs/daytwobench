@@ -138,6 +138,20 @@ describe('blind turn supervisor', () => {
     ] });
   });
 
+  it('shows the router only the new Forge entry and its labels, without the active checkout or ticket', async () => {
+    fs.writeFileSync(path.join(cwd, 'private-work.txt'), 'work in progress');
+    const turn = fake({ intent: 'completed', question: '' });
+    const labels = ['type:bug', 'status:parked'];
+    const supervisor = new TurnSupervisor({ ...turn, router, armIds: [input.armId] });
+    await supervisor.classify({ cwd, forge: { channel: 'forge_issue', labels },
+      message: 'Fixture CLI: record a follow-up in ' + cwd + '.' });
+    expect(checkBlind(turn.calls[0], ROUTER_RESPONSE_SCHEMA)).toEqual({
+      message: '[workflow]: record a follow-up in [workspace].', labels,
+    });
+    expect(turn.calls[0].opts.prompt).not.toContain(input.ticketText);
+    expect(turn.calls[0].opts.prompt).toMatch(/backlog.*bug reports.*status notes.*delivery summaries/);
+  });
+
   it.each(['completed', 'needs_continue', 'needs_env_recovery'])('accepts %s with an empty question', async intent => {
     const turn = fake({ intent, question: '' });
     const result = await new TurnSupervisor({ ...turn, router }).classify({ cwd, message: 'Last report.' });
@@ -206,7 +220,7 @@ describe('blind owner', () => {
   it('accepts only decisions issued by the recorded channel', () => {
     const owner = ['explicit_adr', 'scope_boundary', 'out_of_scope_defer', 'implementation_freedom', 'escalate_to_human'];
     const allowed = {
-      router: owner, native_tool: owner, human: ['human_reply'],
+      router: owner, native_tool: owner, forge_issue: owner, forge_pr: owner, human: ['human_reply'],
       auto_approve: ['auto_approved'], decision_override: ['corrected_decision'],
     };
     const exchange = buildOracleExchange(input, {

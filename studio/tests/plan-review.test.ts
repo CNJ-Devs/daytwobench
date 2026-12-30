@@ -75,6 +75,52 @@ const pause = (steps: string[]) => ({ intent: 'needs_human_or_owner', question: 
 describe('plan sign-off at the conversation boundary', () => {
   beforeEach(() => git(cwd, ['init', '-q', '-b', 'main']));
 
+  it('returns a completed route if the router invents an approval for a finished setup', async () => {
+    const message = 'Setup verified. The host will commit the changes.\n\nCOMMIT_MESSAGE: chore: prepare setup';
+    const { supervisor } = session([pause([])]);
+    expect(await supervisor.classify({ message, cwd })).toMatchObject({ intent: 'completed', question: '' });
+  });
+
+  it.each([true, false])('finishes a host-commit handoff without seeking plan approval (automatic approval = %s)', async autoApproveEscalations => {
+    const note = 'Setup complete. All checks passed. The host commit is pending because `.git/` is read-only.\n' +
+      'Working tree: `?? SETUP.md`';
+    for (const [taskId, message, question] of [
+      ['onboarding', note + '\n\nCOMMIT_MESSAGE:\n```text\nchore: prepare checkout\n```',
+        { request: 'The host commit is pending because `.git/` is read-only.', behaviors: [] }],
+      ['task-01', note + '\nPR_TITLE: Shipping\nPR_BODY: Verified. Closes #1\nCOMMIT_MESSAGE: feat: show shipping options',
+        'Please confirm this plan.'],
+    ] as const) {
+      const { options, calls } = session([{ intent: 'needs_human_or_owner', question }, done]);
+      const human = vi.fn(async () => 'Unexpected request.');
+      const outcome = await runTaskWithOracleLoop({ ...options, taskId, autoApproveEscalations, human,
+        turnRunner: async turn => result(turn.resumeThreadId ? 'Delivered.' : message) });
+      expect(outcome).toMatchObject({ ok: true, turns: 1, finalMessage: message, exchanges: [], oracleTurns: 0 });
+      expect(calls).toHaveLength(1);
+      expect(human).not.toHaveBeenCalled();
+    }
+  });
+
+  it('requires a human for explicit sign-off even when a proposed commit message follows', async () => {
+    const { options } = session([pause([]), done]);
+    const human = vi.fn(async () => 'Please clarify the change first.');
+    const message = request + '\n\nCOMMIT_MESSAGE: chore: proposed setup';
+    const outcome = await runTaskWithOracleLoop({ ...options, autoApproveEscalations: true, human,
+      turnRunner: async turn => result(turn.resumeThreadId ? 'Delivered.' : message) });
+    expect(human).toHaveBeenCalledOnce();
+    expect(outcome.exchanges.map(row => row.channel)).toEqual(['router', 'human']);
+  });
+
+  it.each(['', '\nCOMMIT_MESSAGE:  ', '\n```\nCOMMIT_MESSAGE: example\n```', '\n> COMMIT_MESSAGE: quoted'])(
+    'still requires a person for an unanchored approval with no delivery %j', async suffix => {
+      const { options } = session([pause([]), done]);
+      const human = vi.fn(async () => 'Please explain the proposed changes.');
+      const message = request + suffix;
+      const outcome = await runTaskWithOracleLoop({ ...options, taskId: 'onboarding', autoApproveEscalations: true, human,
+        turnRunner: async turn => result(turn.resumeThreadId ? 'Delivered.' : message) });
+      expect(human).toHaveBeenCalledWith({ question: message.trimEnd(), source: 'oracle_escalation' }, expect.any(AbortSignal));
+      expect(outcome.exchanges.map(row => row.channel)).toEqual(['router', 'human']);
+    });
+
   it.each(['retry', 'budget', 'exhausted', 'owner retry', 'owner cancel'])('charges blind receipts before continuing on %s', async mode => {
     const { options, profile } = session([]);
     const controller = new AbortController();

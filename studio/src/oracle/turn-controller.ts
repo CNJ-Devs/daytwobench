@@ -5,11 +5,13 @@ import { decisionQuestion } from '../core/public-output.js';
 import { redactSecrets } from '../core/codex-home.js';
 import { codexHarness, type TurnOptions, type TurnResult, type TurnRunner } from '../core/harness.js';
 import type { Profile } from '../core/profiles.js';
-import { addUsage, emptyUsage, type ArmId, type OracleExchange, type TokenUsage } from '../core/types.js';
+import { addUsage, emptyUsage, type ArmId, type OracleExchange, type RequestChannel, type TokenUsage } from '../core/types.js';
+import { forgeConversation, type ForgeBinding, type ForgeEntry } from '../forge/conversation.js';
 import type { HumanHandler } from './human-inbox.js';
 import { buildOracleExchange, type OracleBackend, type OracleDecision } from './owner-oracle.js';
-import { nativeBehaviors, type SupervisorBackend, type TurnIntent } from './turn-supervisor.js';
+import { nativeBehaviors, resolveHandoff, type SupervisorBackend, type TurnIntent } from './turn-supervisor.js';
 import { escalationApproval } from '../core/approval-history.js';
+import { sleepGuard } from './sleep-guard.js';
 
 export interface MultiTurnTaskOptions extends Pick<TurnOptions,
   'codexHome' | 'cwd' | 'model' | 'reasoningEffort' | 'addDirs' | 'toolBoundary' | 'env' | 'timeoutSec' |
@@ -29,6 +31,7 @@ export interface MultiTurnTaskOptions extends Pick<TurnOptions,
   branchDecision?: { question: string; questionSha256?: string; answer: string };
   oracle: OracleBackend | null;
   supervisor: SupervisorBackend;
+  forge?: ForgeBinding;
   policy: Profile['loopPolicy'];
   human?: HumanHandler;
   backoff?: Pick<BackoffPolicy, 'wait' | 'random'>;
@@ -63,7 +66,8 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     errors: [], warnings: [], exchanges: [], timedOut: false, cancelled: false,
   };
   const expiry = new AbortController();
-  const signal = opts.abortSignal ? AbortSignal.any([opts.abortSignal, expiry.signal]) : expiry.signal;
+  const forgeFailure = new AbortController();
+  const signal = AbortSignal.any([expiry.signal, forgeFailure.signal, ...(opts.abortSignal ? [opts.abortSignal] : [])]);
   const expire = () => expiry.abort(new Error('The task time budget expired.'));
   const clock = deadlines(opts.timeoutSec * 1000, 0, expire);
   let recovery = 0;
@@ -109,11 +113,25 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     };
   }
 
-  // A native interaction stays inside the current agent turn. A routed
-  // decision resumes that same thread. Both use the same escalation chain.
-  async function answer(text: string, channel: 'native_tool' | 'router',
+  async function classify(message: string, active: AbortSignal, forge?: ForgeEntry) {
+    const recordRouter = decisionUsage('routerUsage');
+    const route = await withBackoffPolicy(forge ? { ...policy, pause: undefined } : policy, () => opts.supervisor.classify({
+      message, cwd: opts.cwd, abortSignal: active,
+      ...(forge && { forge: { channel: forge.channel, labels: forge.labels } }),
+      onInvalidUsage: recordRouter, onInterruptedUsage: recordRouter,
+    }));
+    recordRouter(route.usage);
+    checkBudget();
+    active.throwIfAborted();
+    // Apply the same delivery rule to alternate supervisor backends.
+    return resolveHandoff(message, opts.oracleEnabled || !route.directQuestion ? route : { ...route, question: route.directQuestion });
+  }
+
+  // Native and Forge interactions stay inside the agent turn. A routed
+  // decision resumes that same thread. All use the same escalation chain.
+  async function answer(text: string, channel: RequestChannel,
     { request, planBehaviors, isBlocking = true }: { request?: AbortSignal; planBehaviors?: string[]; isBlocking?: boolean }) {
-    const active = request ? AbortSignal.any([signal, request]) : signal;
+    const active = request ?? signal;
     active.throwIfAborted();
     // Leading indentation can make the first line a Markdown code block.
     const question = redactSecrets(text.trimEnd());
@@ -179,13 +197,15 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     if (!human) throw new Error('Human reply handler unavailable.');
     const start = performance.now();
     const ask = () => human({
-      question, source: opts.oracleEnabled ? 'oracle_escalation' : channel, ...(!isBlocking && { isBlocking }),
+      question, source: opts.oracleEnabled ? 'oracle_escalation' : channel === 'native_tool' ? channel : 'router',
+      ...(!isBlocking && { isBlocking }),
     }, active);
     const response = await (isBlocking ? pause(ask) : ask());
     const reply = redactSecrets(response.trim());
     active.throwIfAborted();
     if (!reply) throw new Error('The human answer was empty.');
     log({ ...inputForLog(input), channel: 'human', answer: reply, citedAdrIds: [], decisionClass: 'human_reply',
+      ...((channel === 'forge_issue' || channel === 'forge_pr') && { requestChannel: channel }),
       confidence: 'high', usage: emptyUsage(), elapsedMs: Math.round(performance.now() - start), timestamp: new Date().toISOString() });
     return reply;
   }
@@ -205,24 +225,83 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     result.fileChanges.push(...turn.fileChanges);
     result.warnings.push(...turn.warnings);
   };
-  // A server can retire a nonblocking request and immediately issue a new one.
-  // Wait for the previous inbox and its concurrency slot to unwind before reuse.
+  // A task has one inbox and one cumulative usage receipt per service. Serialize
+  // native input and Forge decisions, including cancellation of a prior request.
   let answers = Promise.resolve();
-  function nativeInput(question: string, request?: AbortSignal, isBlocking?: boolean) {
-    const response = answers.then(() => answer(question, 'native_tool', { request, isBlocking }));
+  const guard = sleepGuard();
+  let pending = 0;
+  function enqueue<T>(work: () => Promise<T>) {
+    pending++;
+    const response = answers.then(work).finally(() => { pending--; guard.reset(); });
     answers = response.then(() => undefined, () => undefined); // The caller receives the original rejection.
     return response;
   }
+
+  async function runAttempt(run: TurnOptions, conversation?: ReturnType<typeof forgeConversation>) {
+    const attempt = new AbortController();
+    const active = AbortSignal.any([signal, attempt.signal]);
+    guard.reset();
+    let stalled = false;
+    function poll() {
+      if (!conversation || active.aborted) return;
+      try {
+        for (const entry of conversation.poll()) {
+          enqueue(async () => {
+            active.throwIfAborted();
+            const route = await classify(entry.message, active, entry);
+            if (route.intent !== 'needs_human_or_owner') return;
+            const reply = await answer(route.question, entry.channel, {
+              planBehaviors: route.planBehaviors, request: active, isBlocking: false,
+            });
+            active.throwIfAborted();
+            conversation.reply(entry, reply);
+          }).catch(error => { if (!active.aborted) forgeFailure.abort(error); });
+        }
+      } catch {
+        forgeFailure.abort(new Error('Could not read the active Forge conversation.'));
+      }
+    }
+    let turn: TurnResult | undefined;
+    const timer = conversation && setInterval(poll, 250);
+    try {
+      turn = await runner({ ...run, transport, abortSignal: active,
+        onEvent(event) {
+          run.onEvent?.(event);
+          if (active.aborted || !guard.stalled(event) || pending) return;
+          poll(); // A new question may have arrived since the last timer tick.
+          if (!pending && !active.aborted) {
+            stalled = true;
+            attempt.abort();
+          }
+        },
+        onUserInput(question, request, isBlocking) {
+          poll();
+          const local = request ? AbortSignal.any([active, request]) : active;
+          return enqueue(() => answer(question, 'native_tool', { request: local, isBlocking }));
+        },
+      });
+    } finally {
+      clearInterval(timer);
+      if (!turn || turn.cancelled || turn.timedOut) attempt.abort();
+      else poll(); // Include writes made just before the process exited.
+      await answers;
+    }
+    if (stalled) return { ...turn, ok: false, cancelled: false, timedOut: true, idleStalled: true,
+      errors: ['Repeated waits without progress or an outstanding decision.'] };
+    return turn;
+  }
   try {
+    checkBudget();
+    const conversation = opts.forge && forgeConversation(opts.forge);
     for (;;) {
       checkBudget();
       result.turns++;
-      const turn = await withBackoffPolicy(policy, () => retryTurn(run => runner({ ...run, transport }), {
+      const turn = await withBackoffPolicy(policy, () => retryTurn(run => runAttempt(run, conversation), {
         codexHome: opts.codexHome, cwd: opts.cwd, model: opts.model, reasoningEffort: opts.reasoningEffort,
         sandbox: opts.sandbox, addDirs: opts.addDirs, env: opts.env, toolBoundary: opts.toolBoundary, prompt, transport,
         docker: opts.docker, controllerTurn: result.turns, rawJsonlPath: opts.rawJsonlPath, lastMessagePath: opts.lastMessagePath,
         nativeUsage, resumeThreadId: result.threadId, timeoutSec: opts.timeoutSec, idleStallMinutes: opts.policy.idleStallMinutes,
-        abortSignal: signal, onUsageProgress: opts.onUsageProgress, onUserInput: nativeInput, onInterruptedUsage: chargeAgent,
+        abortSignal: signal, onUsageProgress: opts.onUsageProgress, onInterruptedUsage: chargeAgent,
         onEvent: event => {
           if (event.type === 'transport.fallback') transport = 'exec';
           opts.onEvent?.(event);
@@ -232,7 +311,6 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         checkBudget();
         opts.verifyBoundary?.();
       }, remaining));
-      await answers;
       record(turn);
       checkBudget();
       if (turn.cancelled || signal?.aborted) {
@@ -253,15 +331,9 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         result.warnings.push(...turn.errors);
         intent = 'needs_env_recovery';
       } else {
-        const recordRouter = decisionUsage('routerUsage');
-        const route = await withBackoffPolicy(policy, () => opts.supervisor.classify({
-          message: result.finalMessage, cwd: opts.cwd, abortSignal: signal,
-          onInvalidUsage: recordRouter, onInterruptedUsage: recordRouter,
-        }));
-        recordRouter(route.usage);
-        checkBudget();
+        const route = await classify(result.finalMessage, signal);
         intent = !turn.ok && route.intent === 'completed' ? 'needs_env_recovery' : route.intent;
-        question = opts.oracleEnabled ? route.question : route.directQuestion ?? route.question;
+        question = route.question;
         planBehaviors = route.planBehaviors;
       }
       opts.onRoute?.(intent, result.turns);
@@ -302,7 +374,6 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     result.errors.push(result.cancelled ? 'Cancelled.' : expiry.signal.aborted ? 'The task time budget expired.' :
       redactSecrets(error instanceof Error ? error.message : 'The agent turn failed.'));
   }
-  await answers;
   clock.stop();
   result.elapsedMs = Math.round(clock.elapsed());
   return result;
