@@ -5,6 +5,8 @@ import { z } from 'zod';
 function fieldSchema(field: unknown): object {
   if (field instanceof z.ZodString) return { type: 'string' };
   if (field instanceof z.ZodBoolean) return { type: 'boolean' };
+  if (field instanceof z.ZodNull) return { type: 'null' };
+  if (field instanceof z.ZodNullable) return { anyOf: [fieldSchema(field.unwrap()), { type: 'null' }] };
   if (field instanceof z.ZodEnum) return { type: 'string', enum: field.options };
   if (field instanceof z.ZodArray) return { type: 'array', items: fieldSchema(field.element) };
   if (field instanceof z.ZodUnion) return { anyOf: field.options.map(fieldSchema) };

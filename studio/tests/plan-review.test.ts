@@ -87,7 +87,7 @@ describe('plan sign-off at the conversation boundary', () => {
       return result(turn.resumeThreadId ? 'Delivered.' : question);
     } });
     expect(run.ok).toBe(true);
-    expect(calls[1].schema.properties.groundedAnswer).toEqual({ type: 'string' });
+    expect(calls[1].schema.properties.groundedAnswer).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
     expect(prompts.slice(1)).toEqual([rule + ' [ADR-12]\n\n' + escalationApproval]);
     expect(run.exchanges).toMatchObject([
       { channel: 'router', answer, decisionClass: 'escalate_to_human' },
@@ -991,5 +991,42 @@ describe('Cycle Q regression tests', () => {
     expect(await ask(review([rejection], ['ADR-12']), [conflict])).toMatchObject({
       decisionClass: 'explicit_adr', citedAdrIds: ['ADR-12'],
     });
+  });
+
+  it('keeps ORACLE_RESPONSE_SCHEMA compliant with OpenAI strict mode and normalizes groundedAnswer: null', async () => {
+    const { ORACLE_RESPONSE_SCHEMA, CodexOwnerOracle } = await import('../src/oracle/owner-oracle.js');
+    const assertStrict = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      const schema = node as { type?: string; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean; anyOf?: unknown[]; items?: unknown };
+      if (schema.type === 'object' && schema.properties) {
+        expect(schema.additionalProperties).toBe(false);
+        expect([...(schema.required ?? [])].sort()).toEqual(Object.keys(schema.properties).sort());
+        for (const value of Object.values(schema.properties)) assertStrict(value);
+      }
+      if (schema.anyOf) for (const branch of schema.anyOf) assertStrict(branch);
+      if (schema.items) assertStrict(schema.items);
+    };
+    assertStrict(ORACLE_RESPONSE_SCHEMA);
+
+    const oracle = new CodexOwnerOracle({
+      codexHome: root,
+      workRoot: root,
+      knowledge: 'Imports into closed months return 409 PERIOD_CLOSED.',
+      model: 'gpt-6.3-astra',
+      runner: async () => result(JSON.stringify({
+        answer: 'A human decision is required on batch atomicity.',
+        groundedAnswer: null,
+        citedAdrIds: [],
+        decisionClass: 'escalate_to_human',
+        confidence: 'medium',
+      })),
+    });
+    const decision = await oracle.ask({
+      runId: 'r', armId: 'agent-default', taskId: 'task-10', turn: 1, channel: 'native_tool',
+      question: 'Should a closed-month import reject the whole batch?',
+      ticketText: 'Reject invalid imports.',
+    });
+    expect(decision.decisionClass).toBe('escalate_to_human');
+    expect(decision.groundedAnswer).toBeUndefined();
   });
 });

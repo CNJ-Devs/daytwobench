@@ -15,7 +15,7 @@ const requiredResponse = z.object({
   confidence: DecisionConfidence,
 }).strict();
 const ownerResponse = requiredResponse.extend({
-  groundedAnswer: requiredResponse.shape.answer.optional(),
+  groundedAnswer: requiredResponse.shape.answer.nullable().optional(),
 });
 
 // Findings and supporting text are private to this decision. Persist only a
@@ -28,12 +28,10 @@ const planResponse = requiredResponse.extend({
   }).strict()).min(1),
 });
 const planSchema = responseSchema(planResponse);
-export const ORACLE_RESPONSE_SCHEMA = {
-  ...responseSchema(ownerResponse.required().extend({
-    answer: z.union([ownerResponse.shape.answer, planResponse.shape.answer]),
-  })),
-  required: requiredResponse.keyof().options,
-};
+export const ORACLE_RESPONSE_SCHEMA = responseSchema(requiredResponse.extend({
+  answer: z.union([requiredResponse.shape.answer, planResponse.shape.answer]),
+  groundedAnswer: requiredResponse.shape.answer.nullable(),
+}));
 
 export interface OracleAskInput {
   runId: string;
@@ -106,7 +104,7 @@ const fixedRules = [
     'A proposed behavior that contradicts a clear rule is a conflict to reject, not a dispute between sources.',
   'When escalating a multi-part question, put only constraints directly answered by the ticket or product ' +
     'knowledge in groundedAnswer. Write plain rules for the engineer without human clarification or escalation ' +
-    'language. Cite only directly relevant ADR IDs in citedAdrIds. Omit groundedAnswer for wholly unresolved ' +
+    'language. Cite only directly relevant ADR IDs in citedAdrIds. Set groundedAnswer to null for wholly unresolved ' +
     'questions, plan sign-offs and other decisions.',
   'Use scope_boundary for supported contract decisions, including plain product knowledge without ADRs. ' +
     'Use explicit_adr for a directly applicable documented ADR.',
@@ -270,7 +268,10 @@ ${JSON.stringify(data)}`;
         [...parsed.data.citedAdrIds, ...embedded, ...grounded].some(id => !known.has(id))) {
       return escalate('A human must resolve this question because the owner service returned no valid decision.');
     }
-    return finish(parsed.data);
+    const normalized = parsed.data.groundedAnswer === null
+      ? { ...parsed.data, groundedAnswer: undefined }
+      : parsed.data;
+    return finish(normalized);
   }
 }
 
