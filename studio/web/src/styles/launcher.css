@@ -237,6 +237,12 @@
     .preflight-actions > button > .lucide-scan-line, .launch-actions > button > .lucide-play { display: none; }
     .workflow-panel .arm-name label span:last-child { max-width: 102px; }
   }
+  .recent .panel-heading { flex-wrap: wrap; }
+  .recent .run-filters { grid-template-columns: minmax(0, 190px) minmax(0, 270px); }
+  .recent-empty { padding: var(--pad); color: var(--secondary); }
+  @media (max-width: 660px) {
+    .recent .run-filters { width: 100%; grid-template-columns: minmax(0, 1fr); }
+  }
   .recent-row {
     display: grid; grid-template-columns: minmax(140px, 1.5fr) minmax(130px, 1fr) minmax(70px, .6fr) 120px 16px;
     gap: 12px; align-items: center; border-top: 1px solid var(--border); padding: 13px var(--pad);

@@ -61,7 +61,11 @@
     .page-heading .actions { width: 100%; gap: 8px; }
     .actions > [data-slot=button]:has(.lucide-scan-line), .actions > [data-slot=button]:has(.lucide-play) { flex: 1; }
     .actions > button:has([data-slot=badge]) { order: 3; width: 100%; }
-    .run-picker { width: 100%; }
+    .run-picker { flex: 1 1 280px; }
+    .page-heading .live-actions { gap: 5px; }
+    .live-actions > :is(button, a) { width: 32px; height: 32px; padding-inline: 0; }
+    .live-actions > :is(button, a) > span { display: none; }
+    .live-actions .run-picker > button:not([role=combobox]) { width: 32px; height: 32px; }
     .arm-picker { width: 100%; }
     .arm-table .paradigm, .arm-table .version, .recent-row > span:nth-child(3) { display: none; }
     .arm-table .arm-name { gap: 9px; }

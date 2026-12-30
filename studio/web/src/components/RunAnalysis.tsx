@@ -1,4 +1,4 @@
-import { trackLabel } from '../../../src/core/track-identity';
+import { matchesRun } from '@/lib/runs';
 import { useRef, useState } from 'react';
 import { FilePenLine, ListFilter, Medal, Scale } from 'lucide-react';
 import { useI18n } from '@/i18n';
@@ -68,8 +68,6 @@ export function EditRun({ runId }: { runId: string }) {
   </Sheet>;
 }
 
-export const matchesRun = (run: RunState, q: string) => [run.runId, trackLabel(run), run.trackTitle, run.meta?.name, run.config.cohortId,
-  ...(run.meta?.tags ?? []), run.meta?.notes].some(v => v?.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()));
 export function RunSearch({ value, change }: { value: string; change: (v: string) => void }) {
   const { t } = useI18n();
   return <label className="run-search"><ListFilter aria-hidden="true" /><Input type="search" value={value}

@@ -1,14 +1,15 @@
 import { MAX_TEXT_INPUT_CHARS } from '../../../src/core/input-limits.js';
 import { trackLabel } from '../../../src/core/track-identity';
 import { defaultHarness } from '../../../src/core/harness-contract';
-import { canRetryArm, canRetryRun, isDeliveredPassed, requiresFullRetry, isActiveStep, isOracleQuestion, pendingQuestions } from '../../../src/core/run-progress.js';
+import { canRetryArm, canRetryRun, requiresFullRetry, isActiveStep, isOracleQuestion, pendingQuestions } from '../../../src/core/run-progress.js';
 import { useUnsavedChanges } from '@/components/LauncherControls';
-import { armTokens } from '../../../src/core/run-cost.js';
+import { liveMetrics } from '@/lib/live-metrics';
 import { canEvaluate } from '../../../src/grader/horizon.js';
 import { BranchRun, BranchOrigin } from '@/components/BranchRun';
 import { ConfirmRunAction, Storage, Notifications } from '@/components/RunOperations';
 import { useI18n } from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LiveComparison } from '@/components/LiveComparison';
 import { ApprovalHistory } from '@/components/ApprovalHistory';
 import { Activity, ArrowUpRight, ClipboardCheck, ChevronRight, GitPullRequest, MessageSquareText, Terminal } from 'lucide-react';
 import { active, href, navigate, navigateClick, post, RequestFailure, runLink, runRevision, runUrl, send, useQuery, useResource } from '@/lib/client';
@@ -34,6 +35,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const [events, setEvents] = useState<StudioEvent[]>([]);
   const [actionError, setActionError] = useState<Error>();
   const [busy, setBusy] = useState<'retry' | 'cancel'>();
+  const [notificationsBlocked, setNotificationsBlocked] = useState(false);
   const [grading, setGrading] = useState(false);
   const gradePending = useRef(false);
   useUnsavedChanges(grading);
@@ -43,13 +45,15 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     revision: runRevision(run), interval: active(run) || grading ? 8000 : 0,
   });
   const state = data?.state ?? run;
+  const currentRun = useMemo(() => ({ ...state, meta: run.meta }), [state, run.meta]);
   const arms = Object.values(state.arms);
   const labels = columnLabels(arms);
   const armId = Object.hasOwn(state.arms, selectedArm) ? selectedArm : arms[0]?.armId ?? '';
   const activeArm = state.arms[armId];
   const current = activeArm?.tasks.find(item => item.taskId === task);
-  const allTasks = arms.flatMap(a => a.tasks);
-  const passedTasks = arms.reduce((sum, a) => sum + a.tasks.filter(item => isDeliveredPassed(state, a, item)).length, 0);
+  const metrics = useMemo(() => liveMetrics(state, data?.oracleExchanges), [state, data?.oracleExchanges]);
+  const passedTasks = metrics.reduce((sum, row) => sum + row.passed, 0);
+  const totalTasks = metrics.reduce((sum, row) => sum + row.total, 0);
   const questions = pendingQuestions(state);
   const selectedQuestion = questions.findIndex(q => q.arm.armId === armId && q.taskId === task);
   if (selectedQuestion > 0) questions.unshift(...questions.splice(selectedQuestion, 1));
@@ -104,9 +108,8 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     source.onmessage = ({ data }) => {
       const ev = JSON.parse(data) as StudioEvent;
       setEvents(previous => [...previous.slice(-199), ev]);
-      if (ev.type !== 'codex.event') {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => { reload(); refresh(); }, 300);
+      if (ev.type !== 'codex.event' && timer === undefined) {
+        timer = window.setTimeout(() => { timer = undefined; reload(); refresh(); }, 300);
       }
     };
     return () => { source.close(); window.clearTimeout(timer); };
@@ -138,20 +141,22 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     reload();
     window.dispatchEvent(new Event('daytwobench:refresh'));
   }
+  const gradeLabel = grading ? t('grading') : t(regrade ? 'regradeRun' : 'gradeRun');
   const estimate = data?.estimate;
-  const cost = estimate?.totalTokens ?? arms.reduce((sum, arm) => sum + armTokens(arm), 0);
+  const cost = estimate?.totalTokens ?? metrics.reduce((sum, row) => sum + row.tokens, 0);
   const openCell = (id: string, key: string) => navigate({ task: key, arm: id }, true);
   const selected = (id: string, key: string) => task === key && armId === id;
   return <div className="page">
     <div className="page-heading">
       <div className="heading-cluster"><h1>{t('overview')}</h1><span aria-live="polite"><Status value={state.status} /></span></div>
-      <div className="actions">
-        <RunPicker runs={runs} run={run} />
+      <div className="actions live-actions">
+        <RunPicker runs={runs} run={currentRun} filterable />
         {(data?.canCancel || canRetry) && <ConfirmRunAction runId={run.runId} action={data?.canCancel ? 'cancel' : 'retry'}
           full={fullRetry && !data?.canCancel} busy={!!busy || (grading && !data?.canCancel)} confirm={act} />}
+        <Notifications onBlocked={setNotificationsBlocked} />
         {canGrade && <AlertDialog onOpenChange={open => { if (open) { setJudge(''); setExtra({ runRework: false, runHandoffQa: false }); } }}>
-          <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy}>
-            <ClipboardCheck aria-hidden="true" />{grading ? t('grading') : t(regrade ? 'regradeRun' : 'gradeRun')}
+          <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy} title={gradeLabel} aria-label={gradeLabel}>
+            <ClipboardCheck aria-hidden="true" /><span>{gradeLabel}</span>
           </Button></AlertDialogTrigger>
           <AlertDialogContent><AlertDialogHeader>
             <AlertDialogTitle>{t('gradeConfirm')}</AlertDialogTitle>
@@ -177,17 +182,18 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>}
         {state.hasVerdict && <Button asChild>
-          <a href={href({ tab: 'evidence', ...runLink(run.runId) })}
+          <a title={t('viewResults')} aria-label={t('viewResults')} href={href({ tab: 'evidence', ...runLink(run.runId) })}
             onClick={navigateClick('evidence', runLink(run.runId))}>
-            {t('viewResults')}<ArrowUpRight aria-hidden="true" /></a></Button>}
+            <span>{t('viewResults')}</span><ArrowUpRight aria-hidden="true" /></a></Button>}
       </div>
     </div>
     {(error || actionError || state.error) && <ErrorNote message={error || actionError || state.error!} retry={error ? reload : undefined} />}
+    {notificationsBlocked && <small role="status">{t('notificationsBlocked')}</small>}
     <div className="run-operations">
       <div><span>{t('evaluationSet')}</span><code>{trackLabel(state)}</code></div>
       <div><span>{t('agentHarness')}</span><code>{[state.harness, state.harnessVersion].filter(Boolean).join(' · ')}</code></div>
       <div>{state.releaseId && <><span>{t('releaseLabel')}</span><code>{state.releaseId}</code></>}<span>{state.isolationMode}</span></div>
-      <div>{!live && <><BranchRun key={state.runId} run={state} /><Storage url={url} /></>}<Notifications /></div>
+      {!live && <div><BranchRun key={state.runId} run={state} /><Storage url={url} /></div>}
     </div>
     <BranchOrigin run={state} runs={runs} />
     <ApprovalHistory enabled={state.config.autoApproveEscalations} entries={data?.oracleExchanges} />
@@ -197,7 +203,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     <section className="panel matrix">
       <div className="metric-strip live-metrics">
         <div><span>{t('tasksPassed')}</span>
-          <strong>{num(passedTasks)} <small>/ {num(allTasks.length)}</small></strong></div>
+          <strong>{num(passedTasks)} <small>/ {num(totalTasks)}</small></strong></div>
         <div><span>{t('agentOwnerTokens')}</span><strong title={num(cost)}>{tokens(cost)}</strong></div>
         <div><span>{t('ownerQuestions')}</span><strong>{data ? num(data.oracleExchanges.filter(isOracleQuestion).length) : '—'}</strong></div>
         <div><span>{t('model')}</span><strong className="model-id" translate="no">{state.config.model}</strong></div>
@@ -208,6 +214,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
       </div>
       {estimate?.activity.filter(a => a.warning).map(a => <p key={a.armId} className="silent-warning" role="status">
         {t('silentWarning', { name: a.armId + ' / ' + a.taskId, time: duration(a.silentMs) })}</p>)}
+      <LiveComparison rows={metrics} labels={labels} activity={live ? estimate?.activity : undefined} />
       <div className="panel-heading"><div className="heading-cluster"><Activity aria-hidden="true" /><h2>{t('matrix')}</h2></div>
         <Button asChild variant="outline" size="sm">
           <a href={href({ tab: 'forge', ...runLink(run.runId) })}

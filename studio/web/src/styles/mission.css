@@ -53,6 +53,40 @@
     padding-inline: 4px; border-radius: 9px; font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
   .live-count { gap: 3px; color: var(--foreground); background: var(--muted); }
   .live-count > span { margin-inline-end: -4px; background: #b22c24; color: white; }
+  .page-heading:has(.live-actions) .heading-cluster { flex-wrap: wrap; }
+  .live-actions { flex-wrap: nowrap; max-width: 100%; }
+  .live-actions .run-picker { width: 460px; container-type: inline-size; }
+  @container (max-width: 270px) {
+    .run-picker [data-slot=select-trigger] { padding: 0 6px; gap: 4px; }
+    .run-picker .run-prefix { flex-direction: column; align-items: start; gap: 0; max-width: 100%; }
+    .run-picker .run-prefix [data-slot=badge] { font-size: 10.5px; line-height: 14px; padding: 0 4px; max-width: 100%; }
+    .run-picker .run-prefix code { font-size: 10.5px; line-height: 14px; }
+    .run-picker .run-prefix svg { display: none; }
+  }
+  .live-comparison { border-bottom: 1px solid var(--border); }
+  .live-comparison .panel-heading { flex-wrap: wrap; }
+  .live-comparison small, .arm-metrics code { color: var(--secondary); font-size: 12px; }
+  .live-comparison > p { padding: 0 var(--pad) 16px; color: var(--secondary); }
+  .arm-metrics { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 4fr); gap: 16px;
+    align-items: center; padding: 12px var(--pad) 16px; overflow-wrap: anywhere; }
+  .arm-metrics + .arm-metrics { border-top: 1px solid var(--border); }
+  .arm-metrics .arm-name { flex-wrap: wrap; gap: 8px; }
+  .arm-metrics dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .arm-metrics dl > div { display: flex; flex-direction: column; gap: 4px; }
+  .arm-metrics dt { color: var(--secondary); font-size: 12.5px; }
+  .arm-metrics dd { margin-top: auto; font-weight: 550; }
+  .arm-metrics .metric-bar { display: block; height: 6px; margin-top: 6px; border-radius: 3px; overflow: hidden; background: var(--muted); }
+  .metric-bar span { display: block; height: 100%; background: var(--working); transform-origin: left; }
+  .arm-metrics dl > div:first-child .metric-bar span { background: var(--success); }
+  @media (prefers-reduced-motion: no-preference) {
+    .metric-bar span { transition: transform 300ms ease-out; }
+  }
+  @media (max-width: 850px) {
+    .arm-metrics { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 660px) {
+    .arm-metrics dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .run-operations, .run-operations > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
   .run-operations { justify-content: space-between; margin-block: -6px; color: var(--secondary); font-size: 12.5px; }
   .run-operations code { overflow-wrap: anywhere; color: var(--foreground); }

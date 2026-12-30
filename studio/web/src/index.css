@@ -259,7 +259,14 @@
   [data-slot=select-item][data-state=checked] { font-weight: 540; }
   [data-slot=select-item][data-highlighted] { background: var(--muted); }
   [data-slot=select-item] [data-slot=select-item-indicator] { right: 12px; }
-  .run-picker { width: 325px; max-width: 100%; }
+  .run-picker { display: flex; align-items: center; gap: 6px; width: 325px; min-width: 0; max-width: 100%; }
+  .run-picker > [data-slot=select-trigger] { flex: 1 1 0; }
+  .run-filters { display: grid; gap: 8px; min-width: 0; }
+  .run-prefix { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .run-prefix code { font-size: 12px; white-space: nowrap; color: var(--ink); }
+  [data-slot=select-item] > span:has(.run-prefix) { min-width: 0; flex-wrap: wrap; }
+  [data-slot=select-item] .run-prefix + .item-label { flex: 1 1 160px; }
+  [data-slot=select-trigger] .run-prefix svg { color: inherit; width: 13px; height: 13px; }
   .arm-picker { width: 174px; max-width: 100%; }
   [data-slot=toggle-group] { gap: 2px; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
   [data-slot=toggle-group] [data-slot=toggle-group-item] {
