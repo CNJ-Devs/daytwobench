@@ -84,7 +84,10 @@ export function verifyAudit(report: VerdictReport, hasProtectedPaths?: boolean) 
   const receipts = toolReceipts(arms.map(({ armId, onboarding }) => ({ armId, onboarding })), pins);
   if (failures.length || receipts.issues.length) verified(rows.get(3) === 'FAIL', 'Integrity audit mismatch.');
   const forge = arms.some(a => !a.forge.valid || a.forge.problems.length) || failures.some(s => s.includes('Forge'));
-  const missing = report.optionalChecks.handoffQa === 'completed' && arms.some(a => !a.handoffQa.total);
+  const unavailable = arms.some(a => a.handoffQa.unavailable);
+  verified(report.optionalChecks.handoffQaUnavailable === (unavailable ? true : undefined) &&
+    (!unavailable || report.optionalChecks.handoffQa === 'skipped'), 'Handoff availability mismatch.');
+  const missing = unavailable || report.optionalChecks.handoffQa === 'completed' && arms.some(a => !a.handoffQa.total);
   verified(rows.get(5) === (forge ? 'FAIL' : 'PASS') && rows.get(6) === (missing ? 'FAIL' : 'PASS') &&
     (!rows.has(7) || rows.get(7) === (violations ? 'FAIL' : 'PASS')), 'Fairness audit mismatch.');
   const audit = forensicCheck(arms);
@@ -125,7 +128,14 @@ export function verifyArmMeasurements(report: VerdictReport, arm: ArmVerdict) {
   const queued = unstarted(arm, proof);
   verified(availableMetrics(arm, compromised, queued), 'Unavailable metric.');
   const { rounds, tasksFixed, roundsExecuted } = arm.rework;
-  if (report.optionalChecks.handoffQa === 'skipped') {
+  if (report.optionalChecks.handoffQaUnavailable) {
+    // A failed turn on one arm must not erase a sibling's verified scores.
+    if (arm.handoffQa.unavailable) {
+      verified((arm.evaluatedHead || compromised) && arm.cost.handoffUsage && !arm.handoffQa.total, 'Invalid unavailable handoff.');
+    } else if (arm.evaluatedHead) {
+      verified(arm.handoffQa.total && arm.cost.handoffUsage, 'Missing sibling handoff.');
+    }
+  } else if (report.optionalChecks.handoffQa === 'skipped') {
     const qa = arm.handoffQa;
     verified(qa.passed === 0 && qa.total === 0 && !qa.scores.length && qa.citationValidityRate === null,
       'Skipped handoff cannot contain scores.');

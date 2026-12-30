@@ -10,6 +10,7 @@ import { graderWorker, portableId } from '../grader/worker.js';
 import { pathToFileURL } from 'node:url';
 import { remainingMs, runTrackOffline } from '../core/offline.js';
 import { modelRunner } from '../core/model-runner.js';
+import { defaultJudgeEffort } from '../core/compatibility.js';
 import { modelRevision, type ModelStore } from '../core/models.js';
 import { sha256Pattern } from '../core/patterns.js';
 import { createIsolatedCodexHome, prepareEmptyRuntime, validateCodexModel } from '../core/codex-home.js';
@@ -20,7 +21,7 @@ import { assertTrackDirectory, checkTrackPath } from '../core/tracks.js';
 import { writeJsonAtomic } from '../core/store.js';
 import { codexHarness, type TurnRunner } from '../core/harness.js';
 import {
-  DEFAULT_MODEL_ID, ReasoningEffortSchema, type ReasoningEffort,
+  DEFAULT_MODEL_ID, type ReasoningEffort,
   ExamManifestSchema,
   ownerKnowledgePath,
   HandoffQaItemSchema,
@@ -198,8 +199,7 @@ export async function checkCatalogTrack(models: ModelStore, trackDir: string, ex
   validateCodexModel(model);
   const selected = models.resolve(model, reviewedModels);
   requireValid(selected.runner !== 'harness', 'Harness models cannot be used for auxiliary calls.');
-  const level = selected.paramsSchema.properties.reasoningEffort;
-  const reasoningEffort = level ? ReasoningEffortSchema.parse(level.default) : selected.runner === 'codex-cli' ? undefined : 'medium';
+  const reasoningEffort = defaultJudgeEffort(selected);
   const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'd2b-gate-'));
   try {
     if (selected.runner === 'codex-cli') createIsolatedCodexHome({ targetDir: codexHome, model, reasoningEffort });

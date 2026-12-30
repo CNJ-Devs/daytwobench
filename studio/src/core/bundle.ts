@@ -117,7 +117,8 @@ function verifyStatic(file: string, registryFile?: string) {
       'Invalid branch origin or decision audit.');
   }
   if (p.handoffJudge) {
-    verified(report.optionalChecks.handoffQa === 'completed' && p.models.some(m => m.id === p.handoffJudge!.model) &&
+    verified((report.optionalChecks.handoffQa === 'completed' || report.optionalChecks.handoffQaUnavailable) &&
+      p.models.some(m => m.id === p.handoffJudge!.model) &&
       typeof p.handoffJudge.reasoningEffort === 'string' && (p.harness === defaultHarness || p.handoffJudge.model !== report.model),
       'Unknown or incompatible Collaborative Comprehension judge.');
   }
