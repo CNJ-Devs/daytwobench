@@ -58,7 +58,8 @@ function forge(turn: TurnOptions) {
 }
 
 function collaboration(work: (client: ReturnType<typeof forge>, turn: TurnOptions) => Promise<void>,
-  decide: (text: string) => Promise<string | undefined> = async text => decisions.get(text)) {
+  decide: (text: string) => Promise<string | undefined> = async text => decisions.get(text),
+  onRoute?: (message: string) => void) {
   const fake = new ScriptedCodex();
   const normal = fake.run;
   const messages: string[] = [], questions: string[] = [];
@@ -67,6 +68,7 @@ function collaboration(work: (client: ReturnType<typeof forge>, turn: TurnOption
       const data = JSON.parse(turn.prompt.split('\n').at(-1)!);
       if (typeof data.message === 'string') {
         messages.push(data.message);
+        onRoute?.(data.message);
         if (data.message === plan || data.message === delivered) {
           const request = data.message === plan ? plan : 'The host commit is pending.';
           return result(JSON.stringify({ intent: 'needs_human_or_owner', question: { request, behaviors: [] } }));
@@ -310,6 +312,63 @@ it('tracks equal-time repeated questions by position and confines replies to the
       .toEqual(['Earlier question?', question, question, productAnswer, productAnswer]);
     expect(readForge(forgeLayout(ctx.armDir).root)).toEqual(db);
   } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+});
+
+it.each(['body', 'timestamp'])('recognizes a different %s in a slot assigned to a host reply', changed => {
+  const ctx = armContext();
+  provisionForge(ctx);
+  const dir = forgeLayout(ctx.armDir).root;
+  const conversation = forgeConversation({ root: dir, rework: false });
+  updateForge(dir, db => createIssue(db, { title: 'Currency', body: currency, labels: ['type:feature', 'status:triage'] }));
+  conversation.reply(conversation.poll()[0], productAnswer);
+  updateForge(dir, db => {
+    const ticket = db.issues[0];
+    if (changed === 'body') ticket.comments[0].body = format;
+    else ticket.comments[0].createdAt = ticket.updatedAt = new Date(Date.parse(ticket.updatedAt) + 1).toISOString();
+  });
+  expect(conversation.poll().map(e => e.message)).toEqual([changed === 'body' ? format : productAnswer]);
+  expect(conversation.poll()).toEqual([]);
+});
+
+it.each(['router', 'owner'])('reclassifies an issue edited during the last %s call', async service => {
+  let client: ReturnType<typeof forge>;
+  const edit = () => client.run('issue', 'update', '2', '--body', format);
+  const { studio, messages, questions } = collaboration(async current => {
+    client = current;
+    current.run('issue', 'create', '--title', 'Export', '--body', currency, '--labels', 'type:feature,status:triage');
+  }, async text => {
+    if (service === 'owner' && text === currency) edit();
+    return decisions.get(text);
+  }, message => {
+    if (service === 'router' && message.includes(currency)) edit();
+  });
+  const { runId } = studio.createRun(runInput);
+  const state = await studio.executeRun(runId, { autoGrade: false });
+  expect(state.status, state.error ?? '').toBe('completed');
+  expect(questions).toEqual(service === 'router' ? [format] : [currency, format]);
+  expect(messages.filter(m => m.startsWith('Export\n'))).toEqual(['Export\n\n' + currency, 'Export\n\n' + format]);
+  expect(client!.read().issues[1].comments.map(c => c.body)).toEqual(['Use ISO dates.']);
+});
+
+it('withdraws a pending human question when the agent edits its issue', async () => {
+  let client: ReturnType<typeof forge>;
+  const { studio } = collaboration(async current => {
+    client = current;
+    current.run('issue', 'create', '--title', 'Report', '--body', currency, '--labels', 'type:feature,status:triage');
+  });
+  const { runId } = studio.createRun({ ...runInput, oracleEnabled: false });
+  const work = studio.executeRun(runId, { autoGrade: false });
+  const pending = () => studio.store.loadState(runId)!.arms['agent-default'].tasks[0].pendingQuestion;
+  try {
+    await vi.waitFor(() => expect(pending()?.question).toBe(currency), { timeout: 5000 });
+    const old = pending()!.id;
+    client!.run('issue', 'update', '2', '--body', format);
+    await vi.waitFor(() => expect(pending()?.question).toBe(format), { timeout: 5000 });
+    expect(submitReply(studio.store, runId, 'agent-default', 'task-01', 'Stale.', old)).toBe(false);
+    expect(submitReply(studio.store, runId, 'agent-default', 'task-01', 'ISO.', pending()!.id)).toBe(true);
+    expect((await work).status).toBe('completed');
+    expect(client!.read().issues[1].comments.map(c => c.body)).toEqual(['ISO.']);
+  } finally { studio.cancelRun(runId); await work; }
 });
 
 it('reads the new generation if another CLI write wins the race with a poll', () => {

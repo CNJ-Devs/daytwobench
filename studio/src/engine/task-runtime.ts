@@ -1,7 +1,7 @@
 import { toolOutcome } from '../grader/task-traces.js';
 import { findStep } from '../core/run-progress.js';
 import { armTokens, tokenLimit } from '../core/run-cost.js';
-import { responseStatus } from '../core/backoff.js';
+import { providerLimitReason } from '../core/backoff.js';
 import type { TurnRunner } from '../core/harness.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { addUsage, parseTurnUsage } from '../core/types.js';
@@ -221,15 +221,12 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
   }
   // Observe provider failures before a blind decision can replace them with a
   // generic fallback. The transport retains its normal retries for HTTP 429.
-  function providerLimit(detail: string, retrying = false, status = responseStatus(detail)) {
+  function providerLimit(detail: string, retrying = false, status?: number) {
     if (!mainDelivery || circuit.signal.aborted || abortSignal?.aborted) return;
-    const message = detail.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
-    const quota = !/disk quota/i.test(message) &&
-      /\b(insufficient quota|quota (exceeded|exhausted)|exceeded (your |the )?(current )?quota|usage limit|out of credits|billing hard limit reached)\b/i.test(message);
-    const rateLimit = status === 429 ? !retrying : /\b(rate ?limit(ed|ing|s)?|too many requests)\b/i.test(message);
-    if (!quota && !rateLimit) return;
-    arm.pauseReason = quota ? 'quota_exhausted' : 'rate_limited';
-    circuit.abort(new Error(quota ? 'Provider quota exhausted.' : 'Provider rate limit reached.'));
+    const reason = providerLimitReason(detail, retrying, status);
+    if (!reason) return;
+    arm.pauseReason = reason;
+    circuit.abort(new Error(reason === 'quota_exhausted' ? 'Provider quota exhausted.' : 'Provider rate limit reached.'));
   }
   function monitor(run: TurnRunner): TurnRunner {
     return async options => {

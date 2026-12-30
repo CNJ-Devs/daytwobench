@@ -5,7 +5,14 @@ import { isRecord } from '../core/input.js';
 const minimumWaitMs = 15 * 60_000;
 const shell = /^(?:\/\S+\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/;
 const sleep = /^(?:\/bin\/)?sleep\s+\d+(?:\.\d+)?[smh]?$/;
-const view = /^node\s+["']?\$FORGE_CLI["']?\s+(?:issue|pr)\s+(?:view|list|checks)(?:\s+[\w-]+)*$/;
+const view = /^node[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"']+))[ \t]+(?:issue[ \t]+(?:view|list)|pr[ \t]+(?:view|list|checks))(?:[ \t]+[\w-]+)*$/;
+
+function forgePoll(script: string) {
+  const match = view.exec(script);
+  if (!match) return false;
+  const cli = match[1] ?? match[2] ?? match[3];
+  return cli === '$FORGE_CLI' || /^(?:[^$`;&|<>]*\/)?forge-cli\.mjs$/.test(cli);
+}
 
 export function sleepGuard() {
   const workers = new Set<string>();
@@ -45,7 +52,7 @@ export function sleepGuard() {
     const command = item.type === 'command_execution' && typeof item.command === 'string' ? item.command.trim() : '';
     const script = shell.exec(command)?.[2] ?? command;
     const waiting = tool === 'sleep' || tool === 'sleep_tool' || tool === 'clock.sleep' || sleep.test(script);
-    if (workers.size || (!waiting && !view.test(script))) { reset(); return false; }
+    if (workers.size || (!waiting && !forgePoll(script))) { reset(); return false; }
     // Count one call even when both its start and completion are visible.
     if (item.id === undefined ? type === 'item.started' : observed.has(item.id)) return false;
     if (item.id !== undefined) observed.add(item.id);

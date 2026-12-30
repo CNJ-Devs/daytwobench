@@ -81,6 +81,27 @@ describe('plan sign-off at the conversation boundary', () => {
     expect(await supervisor.classify({ message, cwd })).toMatchObject({ intent: 'completed', question: '' });
   });
 
+  it.each([
+    'Is this acceptable? I will hold off until I hear back.',
+    'Should I proceed？ The proposed commit follows.',
+    '## Is this acceptable? Please advise.',
+    'I need sign-off on this approach before making changes.',
+    'Please review and approve this plan.',
+  ])('keeps a live request preceding a proposed commit: %s', async text => {
+    const message = text + '\n\nCOMMIT_MESSAGE: feat: proposed change';
+    const { supervisor } = session([pause([])]);
+    expect(await supervisor.classify({ message, cwd })).toMatchObject({
+      intent: 'needs_human_or_owner', question: message, planBehaviors: [],
+    });
+  });
+
+  it('ignores example questions, code punctuation and link destinations in a finished handoff', async () => {
+    const message = 'Verified `a ?? b` and [examples](https://example.test/?q=1).\n\n' +
+      '```text\nPlease review and approve this plan. Ready?\n```\n\nCOMMIT_MESSAGE: fix: example';
+    const { supervisor } = session([pause([])]);
+    expect(await supervisor.classify({ message, cwd })).toMatchObject({ intent: 'completed' });
+  });
+
   it.each([true, false])('finishes a host-commit handoff without seeking plan approval (automatic approval = %s)', async autoApproveEscalations => {
     const note = 'Setup complete. All checks passed. The host commit is pending because `.git/` is read-only.\n' +
       'Working tree: `?? SETUP.md`';

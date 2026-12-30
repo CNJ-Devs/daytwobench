@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentCommand } from '../src/agent-cli.js';
+import { ModelRequestError, withBackoffPolicy } from '../src/core/backoff.js';
 import { exportBundle, readVerdict, verifyBundle } from '../src/core/bundle.js';
 import type { TurnOptions } from '../src/core/harness.js';
 import * as offline from '../src/core/offline.js';
@@ -35,7 +36,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-async function delivery(withSibling = false) {
+async function delivery(withSibling = false, fault?: (stage: 'answer' | 'judge', opts: TurnOptions) => ReturnType<typeof result> | void) {
   const script = new ScriptedCodex();
   const calls: TurnOptions[] = [];
   const scenario = { failure: '', correct: true };
@@ -44,6 +45,8 @@ async function delivery(withSibling = false) {
       opts.outputSchemaPath?.endsWith('score.schema.json') ? 'judge' : undefined;
     if (!stage) return script.run(opts);
     calls.push(opts);
+    const rejected = fault?.(stage, opts);
+    if (rejected) return rejected;
     if (scenario.failure.startsWith(stage)) {
       const timedOut = scenario.failure.endsWith('timeout');
       scenario.failure = '';
@@ -64,6 +67,60 @@ async function delivery(withSibling = false) {
   expect(run.status, run.error ?? '').toBe('completed');
   return { studio, runId, calls, scenario, script };
 }
+
+it.each([
+  ['answer', 'rejected', 1, 0],
+  ['answer', 'disconnect', 4, 19200],
+  ['answer', 'protocol', 1, 4800],
+  ['judge', 'throttled', 4, 19200],
+  ['judge', 'provider', 4, 19200],
+  ['judge', 'protocol', 1, 4800],
+  ['judge', 'timeout', 1, 4800],
+] as const)('publishes a verdict and settles %s usage after a thrown %s failure', async (target, kind, attempts, tokens) => {
+  const { studio, runId, calls } = await delivery(false, (stage, opts) => {
+    if (stage !== target) return;
+    if (kind === 'rejected') throw new ModelRequestError(403);
+    if (kind === 'protocol') return { ...result('private diagnostic'), ok: false, protocolError: true };
+    if (kind === 'throttled') return { ...result(''), ok: false, status: 429, errors: ['private diagnostic'] };
+    opts.onInterruptedUsage?.(result('').usage);
+    if (kind === 'provider') throw new ModelRequestError(503);
+    if (kind === 'timeout') throw new DOMException('private diagnostic', 'TimeoutError');
+    throw new Error('socket hang up: private diagnostic');
+  });
+  await withBackoffPolicy({ wait: async () => {} }, () => studio.grade(runId, { runHandoffQa: true }));
+  const { report } = readVerdict(root, runId);
+  const arm = report.arms['agent-default'];
+  expect(calls).toHaveLength(attempts + Number(target === 'judge'));
+  expect(arm.handoffQa).toMatchObject({ total: 0, passed: 0, unavailable: target + (kind === 'timeout' ? '-timeout' : '-failed') });
+  expect(arm.metrics).not.toHaveProperty('handoffQaRate');
+  expect(arm.cost.handoffUsage![target].totalTokens).toBe(tokens);
+  expect(arm.cost.handoffUsage![target === 'answer' ? 'judge' : 'answer'].totalTokens).toBe(target === 'answer' ? 0 : 4800);
+  expect(report.optionalChecks.handoffQaUnavailable).toBe(true);
+  expect(JSON.stringify(report)).not.toContain('private diagnostic');
+});
+
+it('counts each judge attempt once when a retry succeeds', async () => {
+  let attempts = 0;
+  const { studio, runId } = await delivery(false, stage => {
+    if (stage === 'judge' && ++attempts === 1) return { ...result(''), ok: false, status: 503 };
+  });
+  const report = await withBackoffPolicy({ wait: async () => {} }, () => studio.grade(runId, { runHandoffQa: true }));
+  const arm = report.arms['agent-default'];
+  expect(attempts).toBe(2);
+  expect(arm.handoffQa).toMatchObject({ passed: 11, total: 11 });
+  expect(arm.cost.handoffUsage?.judge.totalTokens).toBe(9600);
+});
+
+it('propagates cancellation during a failed judge call without publishing an unavailable verdict', async () => {
+  const controller = new AbortController();
+  const { studio, runId } = await delivery(false, stage => {
+    if (stage !== 'judge') return;
+    controller.abort();
+    throw new Error('Connection closed.');
+  });
+  await expect(studio.grade(runId, { runHandoffQa: true }, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(studio.store.loadState(runId)).toMatchObject({ status: 'completed', hasVerdict: false });
+});
 
 it('budgets repository inspection separately and records a genuine zero for wrong answers', async () => {
   const { studio, runId, calls, scenario } = await delivery();

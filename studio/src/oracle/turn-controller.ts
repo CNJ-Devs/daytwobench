@@ -240,22 +240,33 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
   async function runAttempt(run: TurnOptions, conversation?: ReturnType<typeof forgeConversation>) {
     const attempt = new AbortController();
     const active = AbortSignal.any([signal, attempt.signal]);
+    const revisions = new Map<number, AbortController>();
     guard.reset();
     let stalled = false;
     function poll() {
       if (!conversation || active.aborted) return;
       try {
         for (const entry of conversation.poll()) {
+          let request = active;
+          if (entry.index === -1) {
+            // An issue edit withdraws only that version's pending decision.
+            revisions.get(entry.number)?.abort();
+            const revision = new AbortController();
+            revisions.set(entry.number, revision);
+            request = AbortSignal.any([active, revision.signal]);
+          }
           enqueue(async () => {
-            active.throwIfAborted();
-            const route = await classify(entry.message, active, entry);
+            request.throwIfAborted();
+            const route = await classify(entry.message, request, entry);
             if (route.intent !== 'needs_human_or_owner') return;
+            if (entry.index === -1) poll();
+            request.throwIfAborted();
             const reply = await answer(route.question, entry.channel, {
-              planBehaviors: route.planBehaviors, request: active, isBlocking: false,
+              planBehaviors: route.planBehaviors, request, isBlocking: false,
             });
-            active.throwIfAborted();
+            request.throwIfAborted();
             conversation.reply(entry, reply);
-          }).catch(error => { if (!active.aborted) forgeFailure.abort(error); });
+          }).catch(error => { if (!request.aborted) forgeFailure.abort(error); });
         }
       } catch {
         forgeFailure.abort(new Error('Could not read the active Forge conversation.'));
@@ -281,10 +292,15 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         },
       });
     } finally {
-      clearInterval(timer);
       if (!turn || turn.cancelled || turn.timedOut) attempt.abort();
-      else poll(); // Include writes made just before the process exited.
-      await answers;
+      // The last question can itself change during classification or a human
+      // wait. Keep polling until its replacement has also drained.
+      poll();
+      do {
+        await answers;
+        poll();
+      } while (pending);
+      clearInterval(timer);
     }
     if (stalled) return { ...turn, ok: false, cancelled: false, timedOut: true, idleStalled: true,
       errors: ['Repeated waits without progress or an outstanding decision.'] };

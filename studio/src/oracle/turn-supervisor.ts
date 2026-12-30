@@ -142,18 +142,22 @@ function paragraphLines(source: string) {
   return parseProse(source)?.flatMap(block => block.node.type === 'paragraph' ? block.lines : []);
 }
 
+function requestsApproval(lines: ProseLine[]) {
+  const cleaned = lines.map(line => line.normalized).join('\n');
+  const plan = /\b(?:plan|proposal|approach)\b/i;
+  const approval = /\b(?:approv(?:e|al)|confirm(?:ation)?|sign[ -]?off|proceed)\b/i;
+  return plan.test(cleaned) && approval.test(cleaned) ||
+    /\bwait for (?:your )?(?:approval|confirmation) before (?:making changes|proceeding)\b/i.test(cleaned) ||
+    lines.some(line => isRequest(line.normalized));
+}
+
 export function nativeBehaviors(question: string) {
   const lines = paragraphLines(question);
   if (!lines) return [];
   if (isRequest(lines.at(-1)?.normalized ?? '')) return lines.filter(isProposal).map(line => line.text);
   // An inline or hidden request signals review, but cannot define a safe inventory.
-  const cleaned = lines.map(line => line.normalized).join('\n');
   const rawLast = question.trimEnd().split(/\r\n?|\n/).at(-1)?.trim() ?? '';
-  const plan = /\b(?:plan|proposal|approach)\b/i;
-  const approval = /\b(?:approv(?:e|al)|confirm(?:ation)?|sign[ -]?off|proceed)\b/i;
-  if (isRequest(rawLast) || plan.test(cleaned) && approval.test(cleaned) ||
-      /\bwait for (?:your )?(?:approval|confirmation) before (?:making changes|proceeding)\b/i.test(cleaned) ||
-      lines.some(line => wait.test(line.normalized))) return [];
+  if (isRequest(rawLast) || requestsApproval(lines)) return [];
 }
 
 // A router can mistake a note about the host's remaining Git work for
@@ -163,8 +167,9 @@ export function resolveHandoff(message: string, route: SupervisorRoute): Supervi
   if (route.intent !== 'needs_human_or_owner' || route.planBehaviors?.length ||
       !message.includes('COMMIT_MESSAGE:') || !parseDelivery(message).commit) return route;
   if (!route.planBehaviors && nativeBehaviors(route.question) === undefined) return route;
-  const finished = paragraphLines(message)?.every(({ normalized, clauses }) =>
-    !isRequest(normalized) && !/[?？]\s*$/.test(clauses) &&
+  const lines = parseProse(message)?.flatMap(block => block.lines);
+  const finished = lines && !requestsApproval(lines) && lines.every(({ normalized, clauses }) =>
+    !/[?？]/.test(clauses) &&
     !/\b(?:please (?:approve|confirm)|wait(?:ing)? for (?:your )?(?:approval|confirmation) before)\b/i.test(normalized));
   return finished ? { intent: 'completed', question: '', usage: route.usage } : route;
 }

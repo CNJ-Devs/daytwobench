@@ -12,7 +12,7 @@ import { runModel } from '../core/models.js';
 import { assertSet, catalogPins, checkPinned, checkReviewedCatalog, checkRevisions, hasKnowledge, reviewCatalog, reviewedRevisions, reviewedTrackDigest } from './compat-check.js';
 import { captureCorrections, recordCorrection } from './branch-decision.js';
 import { checkpointCli } from '../forge/runtime.js';
-import { checkpoint, continueArm, pausedPoint, pendingArm, pendingRun, pendingTask, restorePoint, resumePoint, type ResumePoint } from './checkpoint.js';
+import { checkpoint, commitResume, interruptedUsage, pausedPoint, pendingArm, pendingRun, pendingTask, restorePoint, resumePoint, type ResumePoint } from './checkpoint.js';
 import { CompatibilityError, poWarnings } from '../core/compatibility.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -466,7 +466,11 @@ export class BenchOrchestrator {
     prepareRunRuntime(state, runDir, { stage: true, gate, judge });
   }
 
-  private resetArms({ state, targetArms, points, resume }: RetryPlan, runDir: string) {
+  private resetArms({ state: current, targetArms, points, resume }: RetryPlan, runDir: string) {
+    // Keep the live owner's state untouched until the disk commit succeeds.
+    // Running siblings retain their original arm and task references.
+    const resumedFrom = [...current.resumedFrom ?? []];
+    const state: RunState = { ...current, arms: { ...current.arms }, config: { ...current.config }, resumedFrom };
     // Every migration must be ready before replacing any of the shared verdict's inputs.
     const prepared = targetArms.map(armId => {
       const arm = state.arms[armId];
@@ -474,16 +478,15 @@ export class BenchOrchestrator {
       checkedDirectory(armDir);
       // Outside the live owner, tool probes and runtime setup can yield after preflight.
       const point = resume && state.status === 'paused' ? pausedPoint(arm) : points.get(armId) ?? null;
-      if (point && !checkpointCli(arm, point.count, 'prepare')) throw new Error('Forge CLI checkpoint verification failed.');
+      if (!resume && point && !checkpointCli(arm, point.count, 'prepare')) throw new Error('Forge CLI checkpoint verification failed.');
       return { armId, arm, armDir, point };
     });
     const runLimit = resume?.maxTotalTokens !== undefined && !resume.armId && state.status === 'paused';
-    const charges = resume ? prepared.map(({ arm, point }) => continueArm(arm, point)) : [];
     if (runLimit) state.config.maxTotalTokens = resume.maxTotalTokens;
     rememberExecution(state, engineIdentity());
     state.releaseId = state.execution!.releaseId;
-    for (const [index, { armId, arm, point }] of prepared.entries()) {
-      (state.resumedFrom ??= []).push({
+    for (const { armId, arm, point } of prepared) {
+      resumedFrom.push({
         armId, taskId: point?.taskId, postCommit: point?.postCommit, timestamp: new Date().toISOString(), full: !point,
       });
       // Rebuild the suffix from its inputs. Never carry a previous attempt's result into a retry.
@@ -491,7 +494,7 @@ export class BenchOrchestrator {
       const next = pendingArm(armId, arm, arm.repoDir, tasks, point ? arm : undefined);
       if (point) next.startedAt = arm.startedAt;
       if (resume) {
-        const usage = charges[index];
+        const usage = interruptedUsage(arm, point);
         if (usage.usage.totalTokens || usage.routerUsage.totalTokens || usage.oracleUsage.totalTokens)
           next.interruptedUsage = usage;
         if (!runLimit) next.maxTotalTokens = resume.maxTotalTokens ?? arm.maxTotalTokens;
@@ -500,16 +503,20 @@ export class BenchOrchestrator {
       state.integrityFailures = state.integrityFailures?.filter(reason => !reason.startsWith(armId + '/'));
     }
     state.finishedAt = null;
-    delete state.pauseReason;
-    delete state.continuation;
+    state.pauseReason = undefined;
+    state.continuation = undefined;
     state.hasVerdict = false;
-    delete state.verdictSha256;
+    state.verdictSha256 = undefined;
     state.optionalChecks = initialChecks(state.config);
     state.status = 'running';
     state.error = null;
+    const publish = () => {
+      this.store.saveState(state);
+      Object.assign(current, state);
+    };
+    if (resume) return commitResume(runDir, prepared, publish);
     // Invalidate the previous delivery before removing any history or receipts.
-    this.store.saveState(state);
-    if (resume) return;
+    publish();
     archiveVerdict(runDir);
     for (const { arm, armDir, point } of prepared) {
       if (point) restorePoint(arm, point);

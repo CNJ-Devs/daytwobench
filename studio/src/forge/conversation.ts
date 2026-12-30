@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { comment, readForge, readReworkForge, updateForge, updateReworkForge, type Issue, type PullRequest } from './forge-cli.mjs';
 
 export interface ForgeBinding { root: string; rework: boolean }
@@ -14,14 +15,14 @@ export interface ForgeEntry {
 
 const issueText = (issue: Issue) => [issue.title, issue.body].filter(Boolean).join('\n\n');
 
-// One cursor per thread, private to the active arm. The CLI publishes by rename,
+// One history per thread, private to the active arm. The CLI publishes by rename,
 // so check the path, not a file descriptor or a watch on the original inode.
 export function forgeConversation({ root, rework }: ForgeBinding) {
   const read = rework ? readReworkForge : readForge;
   const update = rework ? updateReworkForge : updateForge;
   const file = path.join(root, rework ? '' : 'state', 'issues.json');
-  const positions = new Map<string, number>();
-  const replies = new Set<string>();
+  const histories = new Map<string, Issue['comments']>();
+  const requests = new Map<number, ForgeEntry>();
   let previous: fs.Stats | undefined;
 
   function poll(retry = true): ForgeEntry[] {
@@ -41,19 +42,22 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
       const channel = issue ? 'forge_issue' : 'forge_pr';
       const number = issue ? item.id : item.number;
       const key = channel + '/' + number;
-      const start = positions.get(key);
+      const prior = histories.get(key);
       if (previous) {
-        if (issue && start === undefined) {
-          entries.push({ channel, number, index: -1, createdAt: item.createdAt, message: issueText(item), labels: item.labels });
+        // Only issues opened during this conversation are editable requests.
+        if (issue && (!prior || requests.has(number))) {
+          const entry: ForgeEntry = { channel, number, index: -1, createdAt: item.createdAt, message: issueText(item), labels: item.labels };
+          if (!isDeepStrictEqual(requests.get(number), entry)) entries.push(entry);
+          requests.set(number, entry);
         }
-        if (item.comments.length < (start ?? 0)) throw new Error('Forge comment history was truncated.');
-        for (let index = start ?? 0; index < item.comments.length; index++) {
-          if (replies.delete(key + '/' + index)) continue;
+        if (item.comments.length < (prior?.length ?? 0)) throw new Error('Forge comment history was truncated.');
+        for (let index = 0; index < item.comments.length; index++) {
           const { body: message, createdAt } = item.comments[index];
+          if (prior?.[index]?.body === message && prior[index].createdAt === createdAt) continue;
           entries.push({ channel, number, index, message, createdAt });
         }
       }
-      positions.set(key, item.comments.length);
+      histories.set(key, item.comments);
     }
     db.issues.forEach(visit);
     db.pullRequests.forEach(visit);
@@ -64,16 +68,20 @@ export function forgeConversation({ root, rework }: ForgeBinding) {
 
   function reply(entry: ForgeEntry, body: string) {
     const { channel, number, index, createdAt, message } = entry;
-    const position = update(root, db => {
+    const posted = update(root, db => {
       const item = channel === 'forge_issue' ? db.issues.find(i => i.id === number) : db.pullRequests[number - 1];
-      const source = index === -1 && item && 'id' in item
-        ? { createdAt: item.createdAt, body: issueText(item) } : item?.comments[index];
-      if (!item || source?.createdAt !== createdAt || source.body !== message) throw new Error('The Forge request changed.');
-      return comment(item, body).comments.length - 1;
+      if (index === -1 && item && 'id' in item && item.createdAt === createdAt) {
+        // Recheck under the writer lock. The next poll will route the new revision.
+        if (issueText(item) !== message || !isDeepStrictEqual(item.labels, entry.labels)) return;
+      } else if (!item || item.comments[index]?.createdAt !== createdAt || item.comments[index].body !== message) {
+        throw new Error('The Forge request changed.');
+      }
+      const { comments } = comment(item, body);
+      return { index: comments.length - 1, reply: comments.at(-1)! };
     });
-    // Only ignore the exact slot assigned under the writer lock. Other comments
-    // may have landed between the last poll and this transaction.
-    replies.add(channel + '/' + number + '/' + position);
+    // Fill only the exact reply. Concurrent comments leave gaps for the next
+    // poll, and a replacement in the same slot must match both body and time.
+    if (posted) histories.get(channel + '/' + number)![posted.index] = posted.reply;
   }
 
   poll(); // Baseline includes all host tickets and earlier conversations.

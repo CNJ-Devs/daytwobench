@@ -25,6 +25,31 @@ function scripted(intents: TurnIntent[], options: Partial<MultiTurnTaskOptions> 
 }
 
 describe('conversation budget', () => {
+  it.each([
+    ['node "$FORGE_CLI" issue view 1', true],
+    ['node $FORGE_CLI pr list --state open', true],
+    ['node "/work tree/forge/forge-cli.mjs" issue list', true],
+    ["node '/work/forge/forge-cli.mjs' pr view --number 2", true],
+    ['node /work/forge/forge-cli.mjs pr checks 2', true],
+    [`/bin/sh -lc 'node "/work/forge/forge-cli.mjs" issue view 1'`, true],
+    ['node ./forge-cli.mjs pr list', true],
+    ['node /work/forge/forge-cli.mjs issue checks 1', false],
+    ['node /work/forge/not-forge-cli.mjs issue view 1', false],
+    ['node /work/forge/forge-cli.mjs pr comment 2 --body done', false],
+    ['node /work/forge/forge-cli.mjs issue list && node --test', false],
+  ])('detects only sustained read-only Forge polls for %s', (command, expected) => {
+    vi.useFakeTimers();
+    try {
+      const guard = sleepGuard();
+      const poll = (id: number) => guard.stalled({ type: 'item.completed', item: { type: 'command_execution', command, id } });
+      for (let id = 0; id < 7; id++) expect(poll(id)).toBe(false);
+      vi.advanceTimersByTime(15 * 60_000 - 1);
+      expect(poll(7)).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(poll(8)).toBe(expected);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('starts a fresh wait window after the last worker finishes and counts each sleep tool call once', () => {
     vi.useFakeTimers();
     try {

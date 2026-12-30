@@ -2,7 +2,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createIssue, emptyForge, mergePR, parseLinks, publishPR, readForge, receiptFor, updateForge, validateForge,
   type Check, type ForgeStore,
@@ -388,6 +388,46 @@ it('recovers a killed Forge writer without losing the previous store', () => {
   command(create);
   expect(readForge(dir).issues.map(i => i.id)).toEqual([1]);
   expect(fs.readdirSync(state)).toEqual(['issues.json']);
+});
+
+it.each(['legacy', 'foreign'])('waits for a fresh %s lock even when its PID is invisible', origin => {
+  const lock = storeFile + '.lock';
+  const owner = '2147483646-' + crypto.randomUUID() + (origin === 'foreign' ? '-' + 'a'.repeat(64) : '');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, owner), '');
+  const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+    // The other writer publishes and releases its claim while this writer waits.
+    expect(fs.readdirSync(lock)).toEqual([owner]);
+    const db = readForge(dir);
+    createIssue(db, issue);
+    write(storeFile, db);
+    fs.unlinkSync(path.join(lock, owner));
+    fs.rmdirSync(lock);
+    return 'ok';
+  });
+  try {
+    expect(updateForge(dir, db => createIssue(db, issue).id)).toBe(2);
+    expect(wait).toHaveBeenCalledOnce();
+    expect(fs.readdirSync(state)).toEqual(['issues.json']);
+  } finally { wait.mockRestore(); }
+});
+
+it('recovers an old foreign lock but cannot publish after losing its own claim', () => {
+  const lock = storeFile + '.lock';
+  const stale = path.join(lock, '2147483646-' + crypto.randomUUID() + '-' + 'a'.repeat(64));
+  fs.mkdirSync(lock);
+  fs.writeFileSync(stale, '');
+  fs.utimesSync(stale, 0, 0);
+  fs.utimesSync(lock, 0, 0);
+  const successor = process.pid + '-' + crypto.randomUUID();
+  expect(() => updateForge(dir, db => {
+    createIssue(db, issue);
+    fs.renameSync(lock, lock + '.retired');
+    fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock, successor), '');
+  })).toThrow(/claim/);
+  expect(fs.readdirSync(lock)).toEqual([successor]);
+  expect(readForge(dir)).toEqual(emptyForge());
 });
 
 it.each(['- ', '1. '])('ignores a fenced list example after %s', marker => {

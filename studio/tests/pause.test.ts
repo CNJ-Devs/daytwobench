@@ -176,6 +176,74 @@ it('accepts a run pause at the first running notification before dispatching any
   expect((await studio.resumeRun(runId)).status).toBe('completed');
 });
 
+it.each(['second move', 'state write'])('rolls back all interrupted setups after a failed %s and allows another resume', async failure => {
+  makeTrack(root);
+  installFixtures(root, [sibling]);
+  const fake = new ScriptedCodex(), studio = fake.studio(root);
+  const { runId } = studio.createRun({ ...runInput, arms: [armId, sibling], maxTotalTokens: 1000, autoGrade: false });
+  const paused = await studio.executeRun(runId);
+  expect(Object.values(paused.arms).map(a => a.status)).toEqual(['paused', 'paused']);
+  const dirs = [armId, sibling].map(id => path.dirname(paused.arms[id].repoDir));
+  const original = dirs.map(dir => fs.statSync(dir).ino);
+  const runDir = studio.store.runDir(runId);
+  const before = fs.readdirSync(runDir).sort();
+  const rename = fs.renameSync;
+  const save = studio.store.saveState.bind(studio.store);
+  const move = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (failure === 'second move' && from === dirs[1]) throw new Error('Simulated second move failure.');
+    rename(from, to);
+  });
+  const persist = vi.spyOn(studio.store, 'saveState').mockImplementation(state => {
+    if (failure === 'state write' && state.status === 'running') throw new Error('Simulated state write failure.');
+    save(state);
+  });
+  const options = { maxTotalTokens: 50000 };
+  try {
+    const failed = await studio.resumeRun(runId, options);
+    expect(failed).toMatchObject({ status: 'paused', error: expect.stringContaining('Simulated ' + failure) });
+    expect(studio.store.loadState(runId)).toMatchObject({ arms: paused.arms, config: paused.config });
+    expect(move.mock.calls.some(([from]) => from === dirs[0])).toBe(true);
+    expect(dirs.map(dir => fs.statSync(dir).ino)).toEqual(original);
+    expect(fs.readdirSync(runDir).sort()).toEqual(before);
+    expect(fake.calls).toHaveLength(2);
+  } finally { move.mockRestore(); persist.mockRestore(); }
+  const done = await studio.resumeRun(runId, options);
+  expect(done.status, done.error ?? '').toBe('completed');
+  expect(done.resumedFrom).toHaveLength(2);
+});
+
+it('restores the dirty checkout, open ticket and logs if checkpoint resume cannot publish state', async () => {
+  makeTrack(root);
+  const fake = new ScriptedCodex();
+  let fail = true;
+  const studio = new BenchOrchestrator(root, undefined, { turnRunner: async turn => {
+    if (fail && stage(turn, armId, 'task-01')) {
+      write(path.join(turn.cwd, 'unfinished.txt'), 'draft');
+      write(turn.rawJsonlPath!, 'partial transcript');
+      fail = false;
+      return { ...result(''), ok: false, errors: ['insufficient_quota'] };
+    }
+    return fake.run(turn);
+  } });
+  const { runId } = studio.createRun({ ...runInput, autoGrade: false });
+  const paused = await studio.executeRun(runId);
+  const repo = paused.arms[armId].repoDir;
+  const files = ['repo/unfinished.txt', 'raw/task-01.jsonl', 'prompts/task-01.txt', 'forge/state/issues.json'];
+  const snapshot = () => files.map(file => fs.readFileSync(path.join(path.dirname(repo), file), 'utf8'));
+  const before = snapshot();
+  const save = vi.spyOn(studio.store, 'saveState').mockImplementationOnce(() => { throw new Error('Could not save.'); });
+  try {
+    expect(await studio.resumeRun(runId)).toMatchObject({ status: 'paused', error: 'Could not save.' });
+    expect(git(repo, ['branch', '--show-current'])).toBe('feat/task-01');
+    expect(snapshot()).toEqual(before);
+    expect(studio.store.loadState(runId)!.arms).toEqual(paused.arms);
+  } finally { save.mockRestore(); }
+  const done = await studio.resumeRun(runId);
+  expect(done.status, done.error ?? '').toBe('completed');
+  expect(fs.existsSync(path.join(repo, 'unfinished.txt'))).toBe(false);
+  expect(verifiedPrefix(done.arms[armId], 1).postCommit).toBe(done.arms[armId].finalHead);
+});
+
 it('yields to a queued stop between tasks before opening the next issue', async () => {
   makeTrack(root, 2);
   const fake = new ScriptedCodex(), studio = fake.studio(root);
@@ -476,6 +544,7 @@ it('routes CLI controls for a live worker to its existing owner and rejects malf
   const state = studio.createRun({ ...runInput, maxTotalTokens: 5000 });
   state.status = 'running';
   studio.store.saveState(state);
+  write(path.join(studio.store.runDir(state.runId), '.run.lock'), String(process.pid));
   const send = vi.spyOn(channel, 'contactWorker').mockResolvedValue(true);
   const launch = vi.spyOn(processes, 'launchDetached');
   const { runId } = state;
@@ -497,6 +566,26 @@ it('routes CLI controls for a live worker to its existing owner and rejects malf
   send.mockResolvedValue(false);
   expect((await post(runId + '/resume')).status).toBe(409);
   expect(launch).not.toHaveBeenCalled();
+});
+
+it('reconciles an abandoned foreground run before choosing the HTTP resume path', async () => {
+  makeTrack(root);
+  const studio = new ScriptedCodex().studio(root);
+  const { post } = api(studio);
+  const state = studio.createRun({ ...runInput, autoGrade: false });
+  state.status = 'running';
+  state.arms[armId].status = 'paused';
+  state.arms[armId].pauseReason = 'operator';
+  studio.store.saveState(state);
+  const lock = path.join(studio.store.runDir(state.runId), '.run.lock');
+  write(lock, '2147483646');
+  const contact = vi.spyOn(channel, 'contactWorker');
+  expect((await post(state.runId + '/resume')).status).toBe(202);
+  expect(contact).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    expect(studio.store.loadState(state.runId)?.status).toBe('completed');
+    expect(fs.existsSync(lock)).toBe(false);
+  }, { timeout: 10000 });
 });
 
 it('publishes foreground CLI controls under the owner lock and closes them on exit', async () => {
@@ -648,6 +737,32 @@ it.each(['agent', 'router', 'transient', 'quota'])('distinguishes HTTP throttlin
   expect(armTokens(completed.arms[armId])).toBe(19200 + (attempts + Number(mode === 'router')) * 4800);
 });
 
+it.each(['router', 'owner'])('preserves a blind %s quota signal through transport handling', async role => {
+  makeTrack(root);
+  const wrap = backoff.withBackoffPolicy;
+  const wait = vi.fn(async () => {});
+  vi.spyOn(backoff, 'withBackoffPolicy').mockImplementation((policy, work) => wrap({ ...policy, wait }, work));
+  const fake = new ScriptedCodex('native');
+  let attempts = 0;
+  const studio = new BenchOrchestrator(root, undefined, { turnRunner: async turn => {
+    if (turn.blind && turn.prompt.startsWith(role === 'router' ? 'You are a blind turn supervisor' : 'You are the product owner')) {
+      attempts++;
+      if (role === 'router') return { ...result(''), ok: false, status: 429, errors: ['insufficient_quota'] };
+      turn.onInterruptedUsage?.(result('').usage);
+      throw Object.assign(new Error('HTTP 429'), { code: 'insufficient_quota' });
+    }
+    return fake.run(turn);
+  } });
+  const { runId } = studio.createRun({ ...runInput, autoGrade: false });
+  const state = await studio.executeRun(runId);
+  expect(state).toMatchObject({ status: 'paused', pauseReason: 'quota_exhausted' });
+  const arm = state.arms[armId];
+  expect(arm.pauseReason).toBe('quota_exhausted');
+  expect((role === 'router' ? arm.onboarding.routerUsage : arm.tasks[0].oracleUsage)?.totalTokens).toBe(4800);
+  expect(attempts).toBe(1);
+  expect(wait).not.toHaveBeenCalled();
+});
+
 it.each([
   ['rate_limit_error', 'rate_limited'],
   ['UsageLimitExceeded', 'quota_exhausted'],
@@ -679,6 +794,12 @@ it('raises the selected arm budget twice without raising a running sibling’s c
   const work = studio.executeRun(runId);
   try {
     await vi.waitFor(() => expect(state().arms[armId].status).toBe('paused'), { timeout: 10000 });
+    const paused = state();
+    const save = vi.spyOn(studio.store, 'saveState').mockImplementationOnce(() => { throw new Error('Could not save.'); });
+    try {
+      await expect(studio.resumeRun(runId, { armId, maxTotalTokens: 9000 })).rejects.toThrow('Could not save.');
+      expect(state()).toEqual(paused);
+    } finally { save.mockRestore(); }
     await studio.resumeRun(runId, { armId, maxTotalTokens: 9000 });
     await vi.waitFor(() => expect(state().arms[armId].status).toBe('paused'), { timeout: 10000 });
     expect(armTokens(state().arms[armId])).toBe(9600);

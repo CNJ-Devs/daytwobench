@@ -203,8 +203,7 @@ export function pausedPoint(arm: ArmRunState) {
 
 // Unverified turns still consumed the arm's budget. Keep their charges separate
 // from the next task's fresh session and from every verified receipt.
-export function continueArm(arm: ArmRunState, point: ResumePoint | null) {
-  const dir = path.dirname(arm.repoDir);
+export function interruptedUsage(arm: ArmRunState, point: ResumePoint | null) {
   const usage = arm.interruptedUsage ?? { usage: emptyUsage(), routerUsage: emptyUsage(), oracleUsage: emptyUsage() };
   const interrupted = point ? arm.tasks.slice(point.count) : [arm.onboarding, ...arm.tasks];
   let prior = usage;
@@ -215,19 +214,88 @@ export function continueArm(arm: ArmRunState, point: ResumePoint | null) {
       oracleUsage: addUsage(prior.oracleUsage, step.oracleUsage ?? emptyUsage()),
     };
   }
-  if (point) {
-    if (arm.pauseReason === 'operator') checkCli(arm, point.count);
-    else restorePoint(arm, point);
-  } else if (checkedDirectory(dir)) {
-    const archive = checkedDirectory(path.join(path.dirname(path.dirname(dir)), 'attempts'), true)!;
-    fs.renameSync(dir, path.join(archive, randomUUID()));
-  }
   return prior;
+}
+
+// Prepare every replacement off the live paths. A failed save must also undo
+// Git cleanup, transcript archival and CLI migration, not just the last rename.
+export function commitResume(runDir: string, targets: { arm: ArmRunState; armDir: string; point: ResumePoint | null }[],
+  save: () => void) {
+  const stage = fs.mkdtempSync(path.join(runDir, '.resume-'));
+  const moves: [string, string][] = [];
+  let archive: string | undefined;
+  let moved = 0;
+  try {
+    for (const { arm, armDir, point } of targets) {
+      if (!point) {
+        if (checkedDirectory(armDir)) {
+          if (!archive) {
+            archive = path.join(runDir, 'attempts');
+            if (!checkedDirectory(archive)) moves.push([fs.mkdtempSync(path.join(stage, 'attempts-')), archive]);
+          }
+          moves.push([armDir, path.join(archive, randomUUID())]);
+        }
+        continue;
+      }
+      const candidate = path.join(stage, arm.armId);
+      const next = { ...arm, repoDir: path.join(candidate, 'repo') };
+      // Operator pauses already have a clean checkout. Only Forge can change.
+      const clean = arm.pauseReason === 'operator';
+      const source = clean ? path.join(armDir, 'forge') : armDir;
+      const replacement = clean ? path.join(candidate, 'forge') : candidate;
+      fs.cpSync(source, replacement, { recursive: true, mode: fs.constants.COPYFILE_FICLONE,
+        filter(file) {
+          if (file === arm.repoDir) return false; // Never copy an interrupted work tree.
+          const stat = fs.lstatSync(file);
+          ensure(stat.isDirectory() || stat.isFile() && stat.nlink === 1);
+          return true;
+        },
+      });
+      checkCli(next, point.count);
+      if (!clean) {
+        checkoutPrefix(next.repoDir, arm.repoDir, point.postCommit);
+        restoreArtifacts(next, point);
+      }
+      moves.push([source, path.join(stage, randomUUID())], [replacement, source]);
+    }
+    for (const [from, to] of moves) {
+      fs.renameSync(from, to);
+      moved++;
+    }
+    save();
+  } catch (error) {
+    const failures = [];
+    while (moved) {
+      const [from, to] = moves[--moved];
+      try { fs.renameSync(to, from); }
+      catch (failure) { failures.push(failure); }
+    }
+    // Never delete the only surviving copy if the filesystem also rejects rollback.
+    if (failures.length) throw new AggregateError([error, ...failures], 'Could not restore the paused workflows.');
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+  fs.rmSync(stage, { recursive: true, force: true });
 }
 
 // Keep previous logs for inspection, outside the active attempt's transcript.
 export function restorePoint(arm: ArmRunState, point: ResumePoint) {
   checkCli(arm, point.count);
+  const repo = arm.repoDir;
+  ensure(gitDatabase(repo));
+  git(repo, ['switch', '--discard-changes', '-q', 'main']);
+  git(repo, ['reset', '--hard', point.postCommit]);
+  git(repo, ['clean', '-ffdx']);
+  const branches = new Set(git(repo, ['branch', '--format=%(refname:short)']).split('\n'));
+  for (const task of arm.tasks.slice(point.count)) {
+    ensure(taskIdPattern.test(task.taskId));
+    const branch = 'feat/' + task.taskId;
+    if (branches.has(branch)) git(repo, ['branch', '-D', branch]);
+  }
+  restoreArtifacts(arm, point);
+}
+
+function restoreArtifacts(arm: ArmRunState, point: ResumePoint) {
   const dir = path.dirname(arm.repoDir);
   const archive = path.join(dir, 'attempts', randomUUID());
   const save = (file: string) => {
@@ -240,16 +308,8 @@ export function restorePoint(arm: ArmRunState, point: ResumePoint) {
     checkedDirectory(path.dirname(dest), true);
     fs.renameSync(source, dest);
   };
-  const repo = arm.repoDir;
-  ensure(gitDatabase(repo));
-  git(repo, ['switch', '--discard-changes', '-q', 'main']);
-  git(repo, ['reset', '--hard', point.postCommit]);
-  git(repo, ['clean', '-ffdx']);
-  const branches = new Set(git(repo, ['branch', '--format=%(refname:short)']).split('\n'));
   for (const task of arm.tasks.slice(point.count)) {
     ensure(taskIdPattern.test(task.taskId));
-    const branch = 'feat/' + task.taskId;
-    if (branches.has(branch)) git(repo, ['branch', '-D', branch]);
     for (const [folder, ext] of [['raw', 'jsonl'], ['last', 'md'], ['oracle', 'jsonl'], ['prompts', 'txt']]) {
       save(folder + '/' + task.taskId + '.' + ext);
     }

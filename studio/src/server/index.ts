@@ -664,6 +664,8 @@ export function createStudioServer(studioRoot: string, opts: {
             }
             const options = id ? { ...resumeRequest.omit({ armId: true }).parse(body), armId: id } : resumeRequest.parse(body);
             const { armId, maxTotalTokens } = options;
+            // Reconciliation can publish a pause left behind by a lost foreground owner.
+            const owned = await recoverForeground(orchestrator, state);
             state = store.loadState(runId);
             if (!state) return fail(404, 'error.runMissing');
             if (armId && !Object.hasOwn(state.arms, armId)) return fail(404, 'error.noArm');
@@ -673,7 +675,7 @@ export function createStudioServer(studioRoot: string, opts: {
                   !await contactWorker(store, runId, armId ? 'resume_arm' : 'resume', armId, maxTotalTokens))
                 return fail(409, 'error.notRunning');
             } else {
-              if (await recoverForeground(orchestrator, state) || busyRun(runId)) return fail(409, 'error.alreadyActive');
+              if (owned || busyRun(runId)) return fail(409, 'error.alreadyActive');
               const { runQa } = await orchestrator.preflightResume(runId, options);
               if (busyRun(runId)) return fail(409, 'error.alreadyActive');
               if (detached) {

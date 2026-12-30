@@ -250,10 +250,12 @@ describe('blind grading response boundaries', () => {
     expect(output.usage).toEqual(result('', 'thread', 3).usage);
   });
 
-  it('stops on an exhausted empty answer stream instead of scoring it', async () => {
+  it('records an exhausted empty answer stream as unavailable without calling the judge', async () => {
     const { withBackoffPolicy } = await import('../src/core/backoff.js');
     const wait = vi.fn(async () => {});
-    await expect(withBackoffPolicy({ wait }, () => grade('', goodScore))).rejects.toThrow(/retries exhausted/);
+    const { output, judgeRunner } = await withBackoffPolicy({ wait }, () => grade('', goodScore));
+    expect(output).toMatchObject({ unavailable: 'answer-failed', usage: result('', 'thread', 4).usage });
+    expect(judgeRunner).not.toHaveBeenCalled();
     expect(wait).toHaveBeenCalledTimes(3);
   });
 
