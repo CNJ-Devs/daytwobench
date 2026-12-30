@@ -2,6 +2,7 @@
 // The bundled executable is copied by itself. Only the CLI entry point consults the environment.
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -408,8 +409,21 @@ export function readReworkForge(scriptDir) {
   return load(cliPath(directory(scriptDir), true), false);
 }
 
-// Publish a nonempty directory atomically. The owner filename binds both
-// PID and generation, so a delayed reaper cannot unlink a successor's claim.
+// A bind mount is shared across PID namespaces. A PID is evidence of liveness
+// only in the namespace that issued it. Keep host details out of the filename.
+function pidNamespace() {
+  try {
+    const scope = process.platform === 'linux'
+      ? [fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(), fs.readlinkSync('/proc/self/ns/pid')]
+      : [os.hostname()];
+    return createHash('sha256').update([process.platform, ...scope].join('\n')).digest('hex');
+  } catch { return undefined; } // No procfs means the owner must be treated as foreign.
+}
+const namespace = pidNamespace();
+const staleClaimMs = 5 * 60_000;
+
+// Publish a nonempty directory atomically. The owner filename binds the PID
+// and generation, so a delayed reaper cannot unlink a successor's claim.
 function dropClaim(lock, owner) {
   directory(path.dirname(lock));
   const stat = fs.lstatSync(lock, { throwIfNoEntry: false });
@@ -426,7 +440,7 @@ function dropClaim(lock, owner) {
 function acquire(lock) {
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const deadline = performance.now() + 15000;
-  const owner = process.pid + '-' + randomUUID();
+  const owner = process.pid + '-' + randomUUID() + (namespace ? '-' + namespace : '');
   const temp = lock + '.' + owner;
   fs.mkdirSync(temp, { mode: 0o700 });
   try {
@@ -445,12 +459,21 @@ function acquire(lock) {
       try { entries = fs.readdirSync(lock); }
       catch (error) { if (error.code === 'ENOENT') continue; throw error; }
       if (!entries.length) continue;
-      const match = /^([1-9]\d*)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(entries[0]);
+      const match = /^([1-9]\d*)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:-([a-f0-9]{64}))?$/.exec(entries[0]);
       requireThat(entries.length === 1 && match && positive(Number(match[1])), 'Invalid Forge lock owner');
-      try { process.kill(Number(match[1]), 0); }
-      catch (error) {
-        if (error.code === 'ESRCH') { dropClaim(lock, entries[0]); continue; }
-        if (error.code !== 'EPERM') throw error;
+      if (namespace && match[2] === namespace) {
+        try { process.kill(Number(match[1]), 0); }
+        catch (error) {
+          if (error.code === 'ESRCH') { dropClaim(lock, entries[0]); continue; }
+          if (error.code !== 'EPERM') throw error;
+        }
+      } else {
+        // Age the exact claim, never a directory stat from a prior generation.
+        const file = path.join(lock, entries[0]);
+        const claim = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (!claim) continue;
+        regular(file, claim);
+        if (Date.now() - claim.mtimeMs >= staleClaimMs) { dropClaim(lock, entries[0]); continue; }
       }
       Atomics.wait(sleeper, 0, 0, 10);
     }
@@ -491,6 +514,8 @@ function transaction(resolveFile, fn, cli = false) {
       const written = fs.lstatSync(tmp);
       regular(tmp, written);
       requireThat(sameFile(written, fs.fstatSync(out)), 'Temporary file changed before rename');
+      requireThat(fs.lstatSync(path.join(directory(lock), owner), { throwIfNoEntry: false })?.isFile(),
+        'Forge lock claim changed before rename');
       fs.renameSync(tmp, file);
     } finally {
       release(tmp, out);
@@ -503,6 +528,10 @@ function transaction(resolveFile, fn, cli = false) {
 
 export function updateForge(scriptDir, fn) {
   return transaction(() => livePath(scriptDir), fn);
+}
+
+export function updateReworkForge(scriptDir, fn) {
+  return transaction(() => cliPath(directory(scriptDir), true), fn);
 }
 
 // Host receipts bind the exact publication. Comments and timestamps may
@@ -560,7 +589,7 @@ function argumentsFor(argv) {
   return { group, action, flags, id };
 }
 
-function comment(item, body) {
+export function comment(item, body) {
   requireThat(nonempty(body), 'Non-empty --body required');
   touch(item, body.trim());
   return item;

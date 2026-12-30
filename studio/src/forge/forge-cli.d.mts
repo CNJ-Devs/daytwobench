@@ -50,6 +50,8 @@ export function validateForge(store: unknown): ForgeStore;
 export function readForge(scriptDir: string): ForgeStore;
 export function readReworkForge(scriptDir: string): ForgeStore;
 export function updateForge<T>(scriptDir: string, fn: (store: ForgeStore) => T): T;
+export function updateReworkForge<T>(scriptDir: string, fn: (store: ForgeStore) => T): T;
+export function comment<T extends Issue | PullRequest>(item: T, body: string): T;
 export function createIssue(store: ForgeStore, input: {
   title: string;
   body: string;

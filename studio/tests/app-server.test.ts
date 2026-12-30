@@ -76,6 +76,13 @@ lines.on('line', line => {
       item(compact);
       return complete('completed', [compact, { ...compact, id: 'c2' }]);
     }
+    if (mode === 'waits') {
+      item({ type: 'subAgentActivity', id: 'worker', agentThreadId: 'child', agentPath: 'private-provider', kind: 'started' });
+      item({ type: 'collabAgentToolCall', id: 'team', tool: 'wait', prompt: 'private-provider',
+        receiverThreadIds: ['child'], agentsStates: { child: { status: 'running', message: 'private-provider' } } });
+      notify('item/started', { item: { type: 'sleep', id: 'nap', durationMs: 5000 } });
+      return done();
+    }
     if (mode === 'mcp') {
       item({ type: 'agentMessage', id: 'msg', text: 'Working' });
       notify('item/started', { item: { type: 'mcpToolCall', id: 'tool', arguments: 'private-provider' } });
@@ -484,6 +491,18 @@ it.each(['stderr', 'terminal'])('rejects a final HTTP 401 without transport retr
 it('forwards an app-server MCP boundary without private inputs', async () => {
   await run('mcp');
   expect(events).toContainEqual({ type: 'item.started', item: { type: 'mcp_tool_call', id: 'tool' } });
+  expect(JSON.stringify(events)).not.toContain('private-provider');
+});
+
+it('forwards live sleep and worker activity without subagent messages, paths or prompts', async () => {
+  await run('waits');
+  expect(events).toContainEqual({ type: 'item.started', item: { type: 'sleep', id: 'nap' } });
+  expect(events).toContainEqual({ type: 'item.completed', item: {
+    type: 'subagent_activity', id: 'worker', agent_thread_id: 'child', kind: 'started',
+  } });
+  expect(events).toContainEqual({ type: 'item.completed', item: {
+    type: 'collab_tool_call', id: 'team', agents_states: { child: { status: 'running' } },
+  } });
   expect(JSON.stringify(events)).not.toContain('private-provider');
 });
 

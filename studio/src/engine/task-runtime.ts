@@ -177,7 +177,8 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
     ...blind, router: profile.router, armIds: [...state.config.arms, ...Object.values(state.arms).map(a => a.displayName)],
   });
   const visible = runtime.rework ? arm.tasks.slice(0, arm.tasks.findIndex(t => t.taskId === taskId) + 1) : arm.tasks;
-  const guarded = guardForge(runtime.rework?.forge ?? forgeDir(ctx), visible.flatMap(t => t.issueId ? [t.issueId] : []), !!runtime.rework);
+  const forge = { root: runtime.rework?.forge ?? forgeDir(ctx), rework: !!runtime.rework };
+  const guarded = guardForge(forge.root, visible.flatMap(t => t.issueId ? [t.issueId] : []), forge.rework);
   const verifyBoundary = () => {
     try {
       checkProtectedFiles(state, manifest, armId, runtime.rework ? undefined : taskId, ctx.repoDir);
@@ -228,7 +229,7 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
       runId: state.runId, armId, taskId, cwd: ctx.repoDir, codexHome,
       model: state.config.model, reasoningEffort: state.config.reasoningEffort, sandbox: 'workspace-write',
       timeoutSec: state.config.taskTimeoutSec, oracleEnabled: state.config.oracleEnabled,
-      autoApproveEscalations: state.config.autoApproveEscalations, oracle, supervisor,
+      autoApproveEscalations: state.config.autoApproveEscalations, oracle, supervisor, forge,
       turnRunner: runModelRunner(state, ctx.runDir, deps?.turnRunner, true, armId), transport, verifyBoundary,
       abortSignal: stageSignal,
       studioRoot: ctx.studioRoot,
