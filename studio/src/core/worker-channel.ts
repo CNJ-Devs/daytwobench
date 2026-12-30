@@ -16,7 +16,14 @@ const metadata = z.object({
   startedAt: z.string().datetime(), cancelToken: z.string().regex(sha256Pattern), pid: z.number().int().positive()
 }).strict();
 type Metadata = z.infer<typeof metadata>;
-type Operation = 'ping' | 'cancel' | 'cancel_arm';
+const frame = z.object({
+  token: z.string().regex(sha256Pattern),
+  op: z.enum(['ping', 'cancel', 'cancel_arm', 'pause', 'pause_arm', 'resume', 'resume_arm']),
+  armId: z.string().regex(slugPattern).optional(),
+  maxTotalTokens: z.number().int().positive().safe().optional(),
+}).strict().refine(({ op, armId, maxTotalTokens }) =>
+  op.endsWith('_arm') === (armId !== undefined) && (maxTotalTokens === undefined || op.startsWith('resume')));
+type Operation = z.infer<typeof frame>['op'];
 export function socketPath(root: string, id: string) {
   assertSafeId(id, 'run');
   // Unix socket names have a short byte limit. Device and inode also make aliases of one workspace converge.
@@ -48,14 +55,15 @@ export function hasWorker(store: RunStore, id: string) {
   const m = workerRecord(store, id);
   return !!(m && livePid(m.pid) && socketExists(m.socketPath));
 }
-export async function contactWorker(store: RunStore, id: string, op: Operation = 'ping', armId?: string) {
+export async function contactWorker(store: RunStore, id: string, op: Operation = 'ping', armId?: string, maxTotalTokens?: number) {
   const m = workerRecord(store, id);
   if (!m || !socketExists(m.socketPath)) return false;
   return new Promise<boolean>((resolve, reject) => {
     const sock = net.createConnection(m.socketPath);
     let data = '';
-    sock.setTimeout(1800, () => sock.destroy(new Error('Worker did not respond.')));
-    sock.on('connect', () => sock.write(JSON.stringify({ token: m.cancelToken, op, armId }) + '\n'));
+    // A continuation verifies the retained Git and Forge history before accepting.
+    sock.setTimeout(op.startsWith('resume') ? 120000 : 1800, () => sock.destroy(new Error('Worker did not respond.')));
+    sock.on('connect', () => sock.write(JSON.stringify({ token: m.cancelToken, op, armId, maxTotalTokens }) + '\n'));
     sock.setEncoding('utf8');
     sock.on('data', chunk => {
       data += chunk;
@@ -103,7 +111,7 @@ export async function clearOrphanSocket(store: RunStore, id: string) {
 }
 
 export async function openChannel(store: RunStore, id: string, releaseId: string,
-  handle: (op: Operation, armId?: string) => boolean) {
+  handle: (op: Operation, armId?: string, maxTotalTokens?: number) => boolean) {
   const file = socketPath(path.dirname(store.runsRoot), id);
   privateDir(file, true);
   if (workerRecord(store, id)) throw new Error('A worker already owns this run.');
@@ -120,11 +128,9 @@ export async function openChannel(store: RunStore, id: string, releaseId: string
       if (!data.includes('\n')) return;
       let accepted = false;
       try {
-        const { token, op, armId } = JSON.parse(data);
-        if (typeof token === 'string' && sha256Pattern.test(token) &&
-            timingSafeEqual(Buffer.from(token), Buffer.from(cancelToken)) && ['ping', 'cancel', 'cancel_arm'].includes(op) &&
-            (op !== 'cancel_arm' || typeof armId === 'string' && slugPattern.test(armId))) {
-          accepted = handle(op, armId);
+        const { token, op, armId, maxTotalTokens } = frame.parse(JSON.parse(data));
+        if (timingSafeEqual(Buffer.from(token), Buffer.from(cancelToken))) {
+          accepted = maxTotalTokens === undefined ? handle(op, armId) : handle(op, armId, maxTotalTokens);
         }
       } catch { /* Reject malformed frames without echoing input. */ }
       sock.removeAllListeners('data');

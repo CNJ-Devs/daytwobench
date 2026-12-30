@@ -6,7 +6,8 @@ import { isRecord, readUtf8 } from '../core/input.js';
 import { accessFindings, preflightRun, requirePreflight } from '../engine/preflight.js';
 import { branchTargets, parentDigest, reserveBranch } from '../engine/branch.js';
 import { pruneRun } from '../engine/prune.js';
-import { cancelQueued, queuedMember, dispatch, recoverWorkspace, recoverWorker, recoverForeground, retryRequest } from '../engine/detached.js';
+import { cancelQueued, queuedMember, dispatch, recoverWorkspace, recoverWorker, recoverForeground,
+  resumeRequest, resumeTargets, retryRequest } from '../engine/detached.js';
 import { foregroundOwner, locked } from '../core/ownership-lock.js';
 import { contactWorker, hasWorker, workerRecord } from '../core/worker-channel.js';
 import { assetRoot } from '../core/workspace.js';
@@ -247,7 +248,7 @@ export function createStudioServer(studioRoot: string, opts: {
     try {
       if (isAlreadyActiveError(error) || hasOwner(runId)) return;
       const run = store.loadState(runId);
-      if (!run || isTerminalRun(run)) return;
+      if (!run || isTerminalRun(run) || run.status === 'paused') return;
       run.status = 'failed';
       run.error = redactSecrets(error instanceof Error ? error.message : 'Run failed.');
       run.finishedAt = new Date().toISOString();
@@ -299,7 +300,7 @@ export function createStudioServer(studioRoot: string, opts: {
       const mutating = ['POST', 'PUT', 'DELETE'].includes(method);
       const strictWrite =
         /^\/api\/(profiles|tracks|workflows|models|harnesses|tools|catalog|compat-check|preflight|suites|aggregate|export)\b/.test(pathname) ||
-        /\/(?:reply|meta|annotations|prune|cancel|branch-resume)$/.test(pathname) ||
+        /\/(?:reply|meta|annotations|prune|cancel|pause|resume|branch-resume)$/.test(pathname) ||
         pathname === '/api/studio/stop' || pathname === '/api/runs/plan' || pathname === '/api/runs';
       if (mutating &&
           !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') &&
@@ -648,6 +649,40 @@ export function createStudioServer(studioRoot: string, opts: {
               return fail(409, 'error.replyStale');
             }
             return ok({ ok: true });
+          }
+          const control = /^\/(?:arms\/([a-z0-9_-]+)\/)?(pause|resume)$/.exec(rest);
+          if (control) {
+            const id = ArmIdSchema.optional().parse(control[1]);
+            if (id && !Object.hasOwn(state.arms, id)) return fail(404, 'error.noArm');
+            const body = await readJsonBody(req, 1024);
+            if (control[2] === 'pause') {
+              z.object({}).strict().parse(body);
+              const accepted = id ? orchestrator.pauseArm(runId, id) || await contactWorker(store, runId, 'pause_arm', id)
+                : orchestrator.pauseRun(runId) || await contactWorker(store, runId, 'pause');
+              if (!accepted) return fail(409, 'error.notRunning');
+              return ok({ ok: true, runId, armId: id });
+            }
+            const options = id ? { ...resumeRequest.omit({ armId: true }).parse(body), armId: id } : resumeRequest.parse(body);
+            const { armId, maxTotalTokens } = options;
+            state = store.loadState(runId);
+            if (!state) return fail(404, 'error.runMissing');
+            if (armId && !Object.hasOwn(state.arms, armId)) return fail(404, 'error.noArm');
+            resumeTargets(state, options);
+            if (state.status === 'running') {
+              if (!orchestrator.resumeActive(runId, options) &&
+                  !await contactWorker(store, runId, armId ? 'resume_arm' : 'resume', armId, maxTotalTokens))
+                return fail(409, 'error.notRunning');
+            } else {
+              if (await recoverForeground(orchestrator, state) || busyRun(runId)) return fail(409, 'error.alreadyActive');
+              const { runQa } = await orchestrator.preflightResume(runId, options);
+              if (busyRun(runId)) return fail(409, 'error.alreadyActive');
+              if (detached) {
+                const issues = accessFindings(orchestrator, { ...state.config, autoGrade: runQa }, state);
+                if (issues.length) throw new CompatibilityError(issues);
+                await dispatch(orchestrator, runId, 'resume', options);
+              } else void orchestrator.resumeRun(runId, options).catch(backgroundError(runId));
+            }
+            return sendJson(res, 202, { ok: true, runId, armId });
           }
           const stopArm = /^\/arms\/([a-z0-9_-]+)\/cancel$/.exec(rest);
           if (stopArm || rest === '/cancel') z.object({}).strict().parse(await readJsonBody(req, 1024));

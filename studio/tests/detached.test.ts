@@ -91,6 +91,19 @@ it('authenticates short private sockets, rejects forgeries, and recovers only a 
     expect(receive).not.toHaveBeenCalled();
     expect(await contactWorker(store, id, 'cancel_arm', 'agent-default')).toBe(true);
     expect(receive).toHaveBeenCalledWith('cancel_arm', 'agent-default');
+    expect(await contactWorker(store, id, 'pause')).toBe(true);
+    expect(await contactWorker(store, id, 'pause_arm', 'agent-default')).toBe(true);
+    expect(receive).toHaveBeenCalledWith('pause_arm', 'agent-default');
+    expect(await contactWorker(store, id, 'resume', undefined, 90000)).toBe(true);
+    expect(receive).toHaveBeenCalledWith('resume', undefined, 90000);
+    expect(await contactWorker(store, id, 'resume_arm', 'agent-default', 120000)).toBe(true);
+    expect(receive).toHaveBeenCalledWith('resume_arm', 'agent-default', 120000);
+    receive.mockClear();
+    expect(await contactWorker(store, id, 'pause_arm')).toBe(false);
+    expect(await contactWorker(store, id, 'pause', undefined, 10)).toBe(false);
+    expect(await contactWorker(store, id, 'resume', 'agent-default')).toBe(false);
+    expect(await contactWorker(store, id, 'resume_arm', 'agent-default', 0)).toBe(false);
+    expect(receive).not.toHaveBeenCalled();
     expect(await recoverWorker(studio, id)).toBe(true);
   } finally { await close(); }
   expect(await contactWorker(store, id)).toBe(false);

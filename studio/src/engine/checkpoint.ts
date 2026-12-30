@@ -2,15 +2,16 @@ import { isGitOid, taskIdPattern } from '../core/patterns.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { mergeChecks, verifiedReceipt } from '../forge/audit.js';
-import { git, gitDatabase, setGitIdentity } from '../core/git.js';
+import { git, gitDatabase, gitHead, gitIsClean, setGitIdentity } from '../core/git.js';
 import { hashBuffer } from '../core/hash.js';
 import { checkedDirectory, readLocalFile, writeLocalFile } from '../core/safe-files.js';
 import { readForge, validateForge, type ForgeStore } from '../forge/forge-cli.mjs';
 import { CatalogError } from '../core/packs.js';
 import type { ArmContext } from '../adapters/base.js';
 import { checkpointCli, forgeDir, provisionForge, recordCliMigration } from '../forge/runtime.js';
-import { emptyUsage, type ArmRunState, type ExamManifest, type TaskRunRecord, type TaskManifestEntry } from '../core/types.js';
+import { addUsage, emptyUsage, type ArmRunState, type ExamManifest, type TaskRunRecord, type TaskManifestEntry } from '../core/types.js';
 
 export function pendingRun(dir: string, manifest: ExamManifest) {
   return {
@@ -171,6 +172,57 @@ export function resumePoint(arm: ArmRunState, options: { full?: boolean; fromChe
   if (count || arm.onboarding.status === 'passed') throw checkpointFailure();
   if (options.fromCheckpoint) throw new CatalogError('No verified checkpoint is available for this workflow.', 409);
   return null;
+}
+
+// A paused delivery has no disposable completed suffix. Only an unstarted arm
+// or an interrupted first setup can legitimately have no checkpoint.
+export function pausedPoint(arm: ArmRunState) {
+  const point = resumePoint(arm, {});
+  const rest = arm.tasks.slice(point?.count ?? 0);
+  ensure(rest.every(t => t.status === 'pending' && !t.postCommit && !t.checkpointSha256));
+  try {
+    if (!point) {
+      ensure(arm.onboarding.status === 'pending' && !arm.onboarding.postCommit && !arm.onboarding.checkpointSha256 &&
+        rest.every(t => !t.preCommit && !t.startedAt && !t.issueId));
+      if (arm.pauseReason === 'operator') {
+        ensure(!arm.seedCommit && !fs.existsSync(arm.repoDir));
+        return null;
+      }
+      ensure(arm.seedCommit && gitDatabase(arm.repoDir));
+    }
+    // An interrupted feature branch may be dirty. Never roll back a later mainline.
+    ensure(git(arm.repoDir, ['rev-parse', 'refs/heads/main']) === (point?.postCommit ?? arm.seedCommit));
+    if (point && arm.pauseReason === 'operator') {
+      const forge = readForge(path.join(path.dirname(arm.repoDir), 'forge'));
+      ensure(gitHead(arm.repoDir) === point.postCommit && gitIsClean(arm.repoDir) &&
+        git(arm.repoDir, ['branch', '--show-current']) === 'main' && isDeepStrictEqual(forge, point.forge));
+    }
+  } catch { throw checkpointFailure(); }
+  return point;
+}
+
+// Unverified turns still consumed the arm's budget. Keep their charges separate
+// from the next task's fresh session and from every verified receipt.
+export function continueArm(arm: ArmRunState, point: ResumePoint | null) {
+  const dir = path.dirname(arm.repoDir);
+  const usage = arm.interruptedUsage ?? { usage: emptyUsage(), routerUsage: emptyUsage(), oracleUsage: emptyUsage() };
+  const interrupted = point ? arm.tasks.slice(point.count) : [arm.onboarding, ...arm.tasks];
+  let prior = usage;
+  for (const step of interrupted) {
+    prior = {
+      usage: addUsage(prior.usage, step.usage),
+      routerUsage: addUsage(prior.routerUsage, step.routerUsage ?? emptyUsage()),
+      oracleUsage: addUsage(prior.oracleUsage, step.oracleUsage ?? emptyUsage()),
+    };
+  }
+  if (point) {
+    if (arm.pauseReason === 'operator') checkCli(arm, point.count);
+    else restorePoint(arm, point);
+  } else if (checkedDirectory(dir)) {
+    const archive = checkedDirectory(path.join(path.dirname(path.dirname(dir)), 'attempts'), true)!;
+    fs.renameSync(dir, path.join(archive, randomUUID()));
+  }
+  return prior;
 }
 
 // Keep previous logs for inspection, outside the active attempt's transcript.

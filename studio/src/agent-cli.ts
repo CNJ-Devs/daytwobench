@@ -119,7 +119,7 @@ const commands = {
   'start <config>': 'Start the benchmark and return live links. Use --request-id UUID from plan for safe retries. Runs can use model tokens.',
   runs: 'List run IDs and statuses.',
   'inspect <kind> <id>': 'Read a set, workflow, harness, model or profile. Use singular kind names.',
-  'watch <runId>': `Stream status changes until input is needed, the run ends or --timeout seconds pass (1–3600, default ${watchTimeout}).`,
+  'watch <runId>': `Stream status changes until input is needed, the run pauses or ends, or --timeout seconds pass (1–3600, default ${watchTimeout}).`,
   'forge <runId> <armId>': 'Inspect a workflow’s issues, pull requests, checks and commits.',
   'diff <runId> <armId> <prNumber>': 'Read the committed unified diff for a pull request.',
   'report <runId> [locale]': `Read a report with its Evidence link. Accepts --arms IDS --metrics IDS --baseline ID in ${locales.join(', ')}.`,
@@ -127,6 +127,10 @@ const commands = {
   'events <runId>': 'Read the recent sanitized event timeline.',
   'status <runId>': 'Read progress and pending questions, including their IDs.',
   'reply <runId> <armId> <taskId> <questionId> <answerFile>': 'Submit a human-approved plain-text reply for this question only.',
+  'pause <runId>': 'Finish active tasks and pause all workflows before starting new work or grading.',
+  'pause-arm <runId> <armId>': 'Pause one workflow after its current task or setup finishes.',
+  'resume <runId>': 'Continue paused workflows. Optionally select --arm ID or raise the cap with --max-total-tokens N.',
+  'resume-arm <runId> <armId>': 'Continue one paused workflow. Use --max-total-tokens N to raise its cap.',
   'cancel-arm <runId> <armId>': 'Stop one running workflow and retain its merged checkpoints.',
   'cancel <runId>': 'Stop a run owned by this Studio server.',
   'verdict <runId>': 'Read a completed verdict, including its metrics catalog.',
@@ -171,6 +175,7 @@ const options = {
   'allow-delete-referenced': { ...flag, only: 'set-delete' },
   'keep-previous': { ...value, only: 'release' }, 'skip-incompatible-arms': { ...flag, only: 'suite' },
   'from-checkpoint': { ...flag, only: 'retry' }, full: { ...flag, only: 'retry' },
+  'max-total-tokens': value,
   'skip-handoff-qa': gradeFlag, 'run-handoff-qa': gradeFlag, 'preserve-handoff-qa': gradeFlag,
   'run-rework': gradeFlag, 'skip-rework': gradeFlag, 'judge-model': { ...value, only: 'grade' },
   'max-rework-rounds': { ...value, only: 'grade' }, 'disable-metric': { ...repeated, only: 'grade' },
@@ -217,7 +222,7 @@ function connection(origin: string, instanceId: string) {
   async function request<T>(route: string, body?: unknown, headers: Record<string, string> = {},
     writeMethod: 'POST' | 'PUT' | 'DELETE' = 'POST', deadline?: AbortSignal): Promise<T> {
     const readOnly = body === undefined;
-    const slow = /^(?:workflows(?:\?|$)|tools\/check|runs\/plan|runs$|suites$|compat-check$|preflight$)|\/(?:grade|branch-resume|retry)$/.test(route);
+    const slow = /^(?:workflows(?:\?|$)|tools\/check|runs\/plan|runs$|suites$|compat-check$|preflight$)|\/(?:grade|branch-resume|resume|retry)$/.test(route);
     try {
       const init = {
         method: readOnly ? 'GET' : writeMethod, signal: deadline ?? AbortSignal.timeout(slow ? longBudget : 30_000),
@@ -300,9 +305,15 @@ export async function agentCommand(argv: string[], stream: AsyncIterable<Buffer 
       check(command === option.only, 'Use the appropriate command for these options.');
   }
   if (flags.arm !== undefined) {
-    check(['debug-task', 'retry', 'branch-resume'].includes(command));
+    check(['debug-task', 'retry', 'resume', 'branch-resume'].includes(command));
     argument(ArmIdSchema, flags.arm);
   }
+  const cap = flags['max-total-tokens'];
+  if (cap !== undefined) {
+    check(['resume', 'resume-arm'].includes(command) && /^[1-9]\d*$/.test(cap) && Number.isSafeInteger(Number(cap)),
+      'Use --max-total-tokens with a positive integer on resume or resume-arm.');
+  }
+  if (command === 'pause-arm' || command === 'resume-arm') argument(ArmIdSchema, args[1]);
   check(!flags['auto-approve-escalations'] || configCommands.includes(command));
   check(flags.harness === undefined || (HarnessId.safeParse(flags.harness).success &&
     configCommands.includes(command)));
@@ -732,6 +743,15 @@ export async function agentCommand(argv: string[], stream: AsyncIterable<Buffer 
   }
   const { request, origin } = await connect();
   if (command === 'run-meta') return request(route + '/meta', arm ? await jsonInput(arm, stream) : undefined, {}, 'PUT');
+  if (command === 'pause' || command === 'pause-arm') {
+    return request(route + (arm ? '/arms/' + arm : '') + '/pause', {});
+  }
+  if (command === 'resume' || command === 'resume-arm') {
+    const id = arm ?? flags.arm;
+    const resumed = await request<object>(route + (id ? '/arms/' + id : '') + '/resume',
+      { maxTotalTokens: cap === undefined ? undefined : Number(cap) });
+    return { ...resumed, links: runLinks(origin, first) };
+  }
   if (command === 'retry') {
     check(!(flags.full && flags['from-checkpoint']));
     const retry = await request<object>(route + '/retry', { armId: flags.arm, full: flags.full, fromCheckpoint: flags['from-checkpoint'] });
@@ -767,7 +787,7 @@ export async function agentCommand(argv: string[], stream: AsyncIterable<Buffer 
       if (JSON.stringify(last) !== JSON.stringify(snapshot)) emit?.(snapshot);
       last = snapshot;
       const wait = until - performance.now();
-      if ((snapshot.terminal && !snapshot.ownedHere) || snapshot.pending.length || wait <= 0) break;
+      if (((snapshot.terminal || snapshot.status === 'paused') && !snapshot.ownedHere) || snapshot.pending.length || wait <= 0) break;
       await delay(Math.min(1500, Math.ceil(wait)));
       if (wait <= 1500) break;
     }

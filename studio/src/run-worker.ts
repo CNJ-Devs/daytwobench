@@ -3,10 +3,10 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { engineIdentity, installation } from './core/release-info.js';
 import { workspace } from './core/workspace.js';
-import { openChannel } from './core/worker-channel.js';
 import { autoCollect } from './core/releases.js';
 import { BenchOrchestrator } from './engine/orchestrator.js';
-import { claimLaunch, fillSuite, interruptRun, launchOptions, matchesLaunch } from './engine/detached.js';
+import { claimLaunch, fillSuite, interruptRun, launchOptions, matchesLaunch, openRunChannel, resumeRequest,
+  type ResumeOptions, type RetryOptions } from './engine/detached.js';
 import { cleanupRunContainers } from './core/docker.js';
 
 async function run() {
@@ -16,8 +16,8 @@ async function run() {
   } });
   const id = v['run-id'], release = v['release-id'];
   if (!id || !v['data-dir'] || !release || release !== engineIdentity().releaseId ||
-     path.basename(installation) !== release || !['start', 'retry'].includes(v.action ?? '')) throw new Error('Invalid worker assignment.');
-  const opts = launchOptions.parse(JSON.parse(v.options ?? '{}'));
+     path.basename(installation) !== release || !['start', 'retry', 'resume'].includes(v.action ?? '')) throw new Error('Invalid worker assignment.');
+  const opts: RetryOptions & ResumeOptions = (v.action === 'resume' ? resumeRequest : launchOptions).parse(JSON.parse(v.options ?? '{}'));
   const root = workspace(installation, v['data-dir']);
   const studio = new BenchOrchestrator(root, v['tracks-dir'], {}, undefined, undefined, v.registry);
   const state = studio.store.loadState(id);
@@ -40,8 +40,7 @@ async function run() {
     }
     return true;
   };
-  const close = await openChannel(studio.store, id, release, (op, armId) =>
-    op === 'ping' || (op === 'cancel' ? cancel() : studio.cancelArm(id, armId!)));
+  const close = await openRunChannel(studio, id, release, cancel);
   let claimed = false;
   try { claimed = await claimLaunch(dir, generation); }
   finally { if (!claimed) await close(); }
@@ -57,6 +56,8 @@ async function run() {
     if (v.action === 'start') {
       await studio.checkPinnedTools(state, stop.signal);
       await studio.executeRun(id, opts, stop.signal);
+    } else if (v.action === 'resume') {
+      await studio.resumeRun(id, opts, stop.signal);
     } else {
       await studio.checkRetryTools(id, opts, stop.signal);
       await studio.retryRun(id, opts, stop.signal);
