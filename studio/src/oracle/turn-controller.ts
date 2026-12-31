@@ -1,5 +1,6 @@
 import { deadlines } from '../core/process.js';
-import { retryTurn, withBackoffPolicy, type BackoffPolicy } from '../core/backoff.js';
+import { ModelRequestError, providerLimitReason, retryTurn, withBackoffPolicy, type BackoffPolicy } from '../core/backoff.js';
+import { ExecutionFaultError, isExecutionFaultError, type ExecutionFault } from '../core/execution-fault.js';
 import { hashBuffer } from '../core/hash.js';
 import { decisionQuestion } from '../core/public-output.js';
 import { redactSecrets } from '../core/codex-home.js';
@@ -43,10 +44,11 @@ export interface MultiTurnTaskOptions extends Pick<TurnOptions,
   verifyBoundary?: () => void;
 }
 
-interface MultiTurnTaskResult extends Pick<TurnResult,
+export interface MultiTurnTaskResult extends Pick<TurnResult,
   'ok' | 'threadId' | 'usage' | 'elapsedMs' | 'finalMessage' | 'commands' | 'fileChanges' |
   'errors' | 'warnings' | 'timedOut' | 'cancelled'> {
   exitReason?: 'cap_reached' | 'task_failed';
+  fault?: ExecutionFault;
   turns: number;
   oracleTurns: number;
   oracleUsage: TokenUsage;
@@ -175,7 +177,10 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         observed = decision.usage;
         if (!decision.answer?.trim()) throw new Error('No product decision.');
         if (decision.decisionClass === 'escalate_to_human' && !decision.incompletePlan) escalation = decision;
-      } catch {
+      } catch (error) {
+        if (active.aborted || (error instanceof Error && error.name === 'AbortError') || isExecutionFaultError(error)) {
+          throw error;
+        }
         decision = { answer: 'A human decision is required.', decisionClass: 'escalate_to_human',
           citedAdrIds: [], confidence: 'medium', elapsedMs: 0, usage: observed,
           incompletePlan: !!planBehaviors || !!nativeBehaviors(question) };
@@ -308,7 +313,10 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         onUserInput(question, request, isBlocking) {
           poll();
           const local = request ? AbortSignal.any([active, request]) : active;
-          return enqueue(() => answer(question, 'native_tool', { request: local, isBlocking }));
+          return enqueue(() => answer(question, 'native_tool', { request: local, isBlocking })).catch(error => {
+            if (isExecutionFaultError(error) && !local.aborted) forgeFailure.abort(error);
+            throw error;
+          });
         },
       });
     } finally {
@@ -351,6 +359,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       checkBudget();
       if (turn.cancelled || signal?.aborted) {
         result.cancelled = true;
+        result.fault = { category: 'cancelled' };
         if (!signal?.aborted) result.errors.push(redactSecrets(turn.errors[0] || 'The harness cancelled this turn.'));
         break;
       }
@@ -358,6 +367,15 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       if (turn.timedOut && !turn.idleStalled) {
         result.timedOut = true;
         throw new Error('The task time budget expired.');
+      }
+      if (!turn.ok && !turn.timedOut) {
+        const limit = providerLimitReason(turn.errors.join(' '), false, turn.status);
+        if (limit) {
+          throw new ExecutionFaultError(
+            { category: 'provider_limit', reason: limit, ...(turn.status !== undefined && { status: turn.status }) },
+            limit === 'quota_exhausted' ? 'Provider quota exhausted.' : 'Provider rate limit reached.',
+          );
+        }
       }
       let intent: TurnIntent;
       let question = '';
@@ -419,8 +437,24 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     result.cancelled = !!opts.abortSignal?.aborted;
     if (expiry.signal.aborted) result.timedOut = true;
     if (result.timedOut && !result.cancelled) result.exitReason = 'cap_reached';
+    const faultError = isExecutionFaultError(error) ? error
+      : isExecutionFaultError(forgeFailure.signal.reason) ? forgeFailure.signal.reason : undefined;
+    if (result.cancelled) {
+      result.fault = { category: 'cancelled' };
+    } else if (faultError) {
+      result.fault = faultError.fault;
+    } else if (error instanceof ModelRequestError) {
+      result.fault = {
+        category: 'infrastructure',
+        reason: error.finishReason ? 'finish_reason' : 'rejected',
+        ...(error.status !== undefined && { status: error.status }),
+      };
+    } else if (error instanceof Error && error.name === 'AbortError') {
+      result.fault = { category: 'cancelled' };
+    }
+    const displayError = faultError ?? error;
     result.errors.push(result.cancelled ? 'Cancelled.' : expiry.signal.aborted ? 'The task time budget expired.' :
-      redactSecrets(error instanceof Error ? error.message : 'The agent turn failed.'));
+      redactSecrets(displayError instanceof Error ? displayError.message : 'The agent turn failed.'));
   }
   clock.stop();
   result.elapsedMs = Math.round(clock.elapsed());

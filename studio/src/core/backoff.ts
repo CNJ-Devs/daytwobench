@@ -1,6 +1,7 @@
 import { alternatives } from './patterns.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
+import { ExecutionFaultError } from './execution-fault.js';
 import type { TurnOptions, TurnResult, TurnRunner } from './harness.js';
 import { readUtf8 } from './input.js';
 
@@ -93,11 +94,11 @@ function problem(value: unknown, turn?: TurnResult) {
   const code = responseStatus(reason);
   const status = turn?.status ?? (value as ModelRequestError)?.status ?? (code || undefined);
   const retryAfterSec = turn?.retryAfterSec ?? (value as ModelRequestError)?.retryAfterSec;
+  const limit = providerLimitReason([reason, (value as NodeJS.ErrnoException)?.code].join(' '), false, status);
+  // A depleted quota cannot recover through transport backoff, even without an HTTP status.
+  if (limit === 'quota_exhausted') return { status, retry: false, retryAfterSec, quota: true };
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600) {
-    // A depleted quota cannot recover through transport backoff.
-    const quota = status === 429 &&
-      providerLimitReason([reason, (value as NodeJS.ErrnoException)?.code].join(' '), false, status) === 'quota_exhausted';
-    return { status, retry: http(status) && !quota, retryAfterSec, quota };
+    return { status, retry: http(status), retryAfterSec, quota: false };
   }
   if (value instanceof ModelRequestError && !value.interrupted) return;
   if (turn && (turn.transportInterrupted ?? (!turn.finalMessage?.trim() && !reason.trim())) ||
@@ -132,14 +133,20 @@ export async function retryTurn(runner: TurnRunner, opts: TurnOptions,
     if (turn && (opts.abortSignal?.aborted || turn.protocolError)) onInterrupted?.(turn);
     opts.abortSignal?.throwIfAborted();
     if (turn?.protocolError) {
-      throw new Error(turn.lineOverflow ? 'Process line exceeded byte limit.' :
-        'The agent returned invalid events or changed its session ID.');
+      throw new ExecutionFaultError(
+        { category: 'infrastructure', reason: 'protocol' },
+        turn.lineOverflow ? 'Process line exceeded byte limit.' :
+          'The agent returned invalid events or changed its session ID.',
+      );
     }
     // A missing acknowledgement can conceal executed work. Settle any early
     // usage and stop before transport backoff or an environment recovery turn.
     if (turn?.startFailure === 'unconfirmed' && !turn.cancelled && (!turn.timedOut || turn.idleStalled)) {
       onInterrupted?.(turn);
-      throw new Error('Could not confirm whether the native turn started. Stopped to avoid replaying it.');
+      throw new ExecutionFaultError(
+        { category: 'infrastructure', reason: 'unconfirmed' },
+        'Could not confirm whether the native turn started. Stopped to avoid replaying it.',
+      );
     }
     if (turn?.finishReason) {
       onInterrupted?.(turn);
@@ -147,22 +154,44 @@ export async function retryTurn(runner: TurnRunner, opts: TurnOptions,
     }
     const fault = problem(cause, turn);
     if (turn && !opts.ephemeral) resume = turn.threadId ?? resume;
+    if (fault?.quota) {
+      if (turn) onInterrupted?.(turn);
+      throw new ExecutionFaultError(
+        { category: 'provider_limit', reason: 'quota_exhausted', ...(fault.status !== undefined && { status: fault.status }) },
+        (fault.status ? 'HTTP ' + fault.status + '. ' : '') + 'Provider quota exhausted.',
+      );
+    }
     // A plain nonzero exit may otherwise reach the controller's recovery prompt,
     // which would issue a new ticket after the first process already changed files.
     const readOnly = opts.ephemeral && opts.sandbox === 'read-only';
     if (turn && !resume && ((!readOnly && (turn.commands?.length || turn.performedWork)) || turn.fileChanges?.length) &&
         (fault || !opts.ephemeral && !turn.cancelled && (turn.idleStalled || !turn.ok && !turn.timedOut))) {
       onInterrupted?.(turn);
-      throw new Error('Transport interrupted after work began without a resumable session.');
+      throw new ExecutionFaultError(
+        { category: 'infrastructure', reason: 'transport' },
+        'Transport interrupted after work began without a resumable session.',
+      );
     }
     if (!fault) {
       if (!turn) throw cause;
       return turn;
     }
     if (turn) onInterrupted?.(turn);
-    if (fault.quota) throw new Error('HTTP 429. Provider quota exhausted.');
     if (!fault.retry || attempt >= schedule.length) {
-      throw new Error((fault.status ? 'HTTP ' + fault.status + '. ' : '') + (fault.retry ? 'Model transport retries exhausted.' : 'Model request rejected.'));
+      if (fault.status === 429 && fault.retry) {
+        throw new ExecutionFaultError(
+          { category: 'provider_limit', reason: 'rate_limited', status: 429 },
+          'HTTP 429. Model transport retries exhausted.',
+        );
+      }
+      throw new ExecutionFaultError(
+        {
+          category: 'infrastructure',
+          reason: fault.retry ? 'transport' : 'rejected',
+          ...(fault.status !== undefined && { status: fault.status }),
+        },
+        (fault.status ? 'HTTP ' + fault.status + '. ' : '') + (fault.retry ? 'Model transport retries exhausted.' : 'Model request rejected.'),
+      );
     }
     const delay = Math.round(schedule[attempt] * (0.9 + 0.2 * (policy.random ?? Math.random)()));
     const lower = Number.isFinite(fault.retryAfterSec) ? Math.max(0, Math.min(maxRetrySeconds, fault.retryAfterSec!)) * 1000 : 0;

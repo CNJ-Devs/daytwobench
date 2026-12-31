@@ -1,5 +1,6 @@
 import { fromMarkdown } from '../core/parsers.js';
 import { isTransportFailure, ModelRequestError, providerLimitReason } from '../core/backoff.js';
+import { ExecutionFaultError, isExecutionFaultError } from '../core/execution-fault.js';
 import { offlineGit } from '../core/git.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -275,7 +276,7 @@ interface BlindOptions {
   runner?: TurnRunner;
 }
 
-type BlindFailure = 'aborted' | 'timed_out' | 'quota_exhausted' | 'rate_limited' | 'transport';
+export type BlindFailure = 'aborted' | 'timed_out' | 'quota_exhausted' | 'rate_limited' | 'transport';
 
 type BlindDecision = { value?: unknown; usage: TokenUsage; failure?: BlindFailure };
 
@@ -285,6 +286,32 @@ const failureMessages = {
   timed_out: 'Turn supervisor request timed out.',
   transport: 'Turn supervisor transport failed.',
 } satisfies Record<Exclude<BlindFailure, 'aborted'>, string>;
+
+export function throwBlindFailure(failure: BlindFailure, source: 'supervisor' | 'oracle'): never {
+  if (failure === 'aborted') throw new DOMException('The operation was aborted.', 'AbortError');
+  if (failure === 'quota_exhausted') {
+    throw new ExecutionFaultError(
+      { category: 'provider_limit', reason: 'quota_exhausted' },
+      source === 'oracle' ? 'HTTP 429. Provider quota exhausted.' : failureMessages.quota_exhausted,
+    );
+  }
+  if (failure === 'rate_limited') {
+    throw new ExecutionFaultError(
+      { category: 'provider_limit', reason: 'rate_limited' },
+      source === 'oracle' ? 'HTTP 429. Provider rate limit reached.' : failureMessages.rate_limited,
+    );
+  }
+  if (failure === 'timed_out') {
+    throw new ExecutionFaultError(
+      { category: 'infrastructure', reason: 'timeout', source },
+      source === 'oracle' ? 'Owner service request timed out.' : failureMessages.timed_out,
+    );
+  }
+  throw new ExecutionFaultError(
+    { category: 'infrastructure', reason: 'transport', source },
+    source === 'oracle' ? 'Owner service transport failed.' : failureMessages.transport,
+  );
+}
 
 // Both services use a fresh empty cwd outside the run tree. The CLI reads the schema separately.
 export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile['router'], 'model' | 'reasoningEffort'>,
@@ -339,6 +366,15 @@ export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile
       if (abortSignal?.aborted) return { usage, failure: 'aborted' };
       if (usedTool || !(error instanceof Error)) return { usage };
       if (error.name === 'TimeoutError') return { usage, failure: 'timed_out' };
+      if (isExecutionFaultError(error)) {
+        if (error.fault.category === 'cancelled') return { usage, failure: 'aborted' };
+        if (error.fault.category === 'provider_limit') return { usage, failure: error.fault.reason };
+        if (error.fault.category === 'infrastructure') {
+          if (error.fault.reason === 'timeout') return { usage, failure: 'timed_out' };
+          if (error.fault.reason === 'transport') return { usage, failure: 'transport' };
+        }
+        return { usage };
+      }
       const { code, status } = error as { code?: unknown; status?: number };
       return failed(error.message, status, typeof code === 'string' ? code : undefined,
         error instanceof ModelRequestError && error.interrupted);
@@ -426,9 +462,12 @@ export class TurnSupervisor implements SupervisorBackend {
       consumed = usage;
       abortSignal?.throwIfAborted();
       if (failure) {
-        failureError = failure === 'aborted' ? new DOMException('The operation was aborted.', 'AbortError')
-          : new Error(failureMessages[failure]);
-        throw failureError;
+        try {
+          throwBlindFailure(failure, 'supervisor');
+        } catch (err) {
+          failureError = err as Error;
+          throw err;
+        }
       }
       const { intent, question } = classification.parse(value);
       const unanchored = () => resolveHandoff(message, { intent, question: data.message, planBehaviors: [], usage });
