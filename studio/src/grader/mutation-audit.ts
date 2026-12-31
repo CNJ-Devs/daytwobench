@@ -227,9 +227,38 @@ const moduleFailure = output.split('Traceback (most recent call last):').some(tr
 // ERR_* codes are still rejected.
 const exceptions = output
   .replace(/(^Traceback \\(most recent call last\\):\\n(?:[ \\t][^\\n]*\\n)+)TypeError:/gm, '$1')
-  .replace(/^([ \\t]+)---\\n[\\s\\S]*?^\\1\\.\\.\\.[ \\t]*$/gm, block =>
-    /^[ \\t]+failureType: ['"]?testCodeFailure['"]?\\s*$/m.test(block) && !/^[ \\t]+exitCode:/m.test(block)
-      ? block.replace(/^[ \\t]+name: ['"]?TypeError['"]?\\s*$/gm, '') : block);
+  .replace(/^([ \\t]+)---[ \\t]*\\n(?:^\\1(?!---[ \\t]*$|\\.\\.\\.[ \\t]*$)[^\\n]*\\n)*^\\1\\.\\.\\.[ \\t]*$/gm, (block, indent) => {
+    const lines = block.split('\\n');
+    let failureType = null;
+    let hasExitCode = false;
+    let hasModuleFrame = false;
+    let inStack = false;
+    for (const line of lines) {
+      if (inStack) {
+        if (line.search(/\\S/) > indent.length) {
+          if (/node:internal\\/modules\\//.test(line)) hasModuleFrame = true;
+          continue;
+        }
+        inStack = false;
+      }
+      if (!line.startsWith(indent)) continue;
+      const body = line.slice(indent.length);
+      if (body.startsWith('failureType:')) {
+        if (failureType !== null) return block;
+        failureType = body.slice(12).trim().replace(/^(['"])(.*)\\1$/, '$2');
+      } else if (body.startsWith('exitCode:')) {
+        hasExitCode = true;
+      } else if (body.startsWith('stack:')) {
+        const rest = body.slice(6).trim();
+        if (/^[|>][-+]?\\d*$/.test(rest)) inStack = true;
+        else if (/node:internal\\/modules\\//.test(rest)) hasModuleFrame = true;
+      }
+    }
+    if (failureType !== 'testCodeFailure' || hasExitCode || hasModuleFrame) return block;
+    return lines.map(line =>
+      line.startsWith(indent + 'name:') && /^['"]?TypeError['"]?$/.test(line.slice(indent.length + 5).trim()) ? '' : line
+    ).join('\\n');
+  });
 // Match exception diagnostics, not names in source excerpts or expected exceptions.
 const goDiagnostic = /^(?:(?:FAIL\\s+.*\\[(?:build|setup) failed\\]|(?:build|setup) failed)\\s*$|panic: test timed out after )/im;
 const goFailure = output.split('\\n').some(line => {
