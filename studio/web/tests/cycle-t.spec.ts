@@ -57,14 +57,13 @@ test('a late set clone refreshes the catalog without replacing a newer selection
     await route.fulfill({ json: {} });
   });
   await page.goto('/?track=' + source.trackId);
-  await button(page, t.setDetails).click();
+  await page.locator('#track').click();
   await button(page, t.catalogClone).click();
   const started = page.waitForRequest('**/api/catalog/clone');
   await button(page, t.saveCustom).click();
   await started;
   await page.keyboard.press('Escape');
-  await page.locator('#track').click();
-  await page.getByRole('option', { name: /Second set/ }).click();
+  await page.getByRole('radio', { name: /Second set/ }).click();
   await expect(page.locator('#track')).toContainText(custom.title);
   const refreshed = page.waitForResponse('**/api/tracks');
   release.resolve();

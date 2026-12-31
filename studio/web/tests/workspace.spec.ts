@@ -85,11 +85,11 @@ test('toolbar glyphs and tablet configuration rows share their visible center li
       const centerY = (selector: string) => { const r = rect(selector); return r.y + r.height / 2; };
       for (const [a, b] of [
         ['.language-switch', '.header-tools > .theme-switch'], ['.server-label i', '.language-switch'],
-        ['#track', '.set-field .control-strip > button:last-child'], ['#model', '#model + button'],
-        ['#profileId', '#profileId + button'], ['#sandbox', '#parallel [role=slider]'],
+        ['.task-panel .expand', '.task-panel .rail-actions > button:last-child'], ['#model', '#model + button'],
+        ['#profileId', '#profileId + button'], ['#sandbox', '.harness-trigger'], ['.quota-setting button', '#parallel [role=slider]'],
         ['#parallel-label', '.parallel-field output'], ['#parallel [role=slider]', '[data-slot=slider-track]'],
       ]) if (Math.abs(centerY(a) - centerY(b)) > 0.5) problems.push(a + ' and ' + b);
-      for (const selector of ['#track', '#profileId', '#sandbox', '.set-field .control-strip > button:last-child']) {
+      for (const selector of ['.task-panel .expand', '#profileId', '#sandbox', '.task-panel .rail-actions > button:last-child']) {
         if (rect(selector).height !== rect('#model').height) problems.push(selector + ' height');
       }
       if (Math.abs(rect('.header-tools').right - rect('.page-heading').right) > 0.5) problems.push('right edge');
@@ -258,7 +258,7 @@ test('plan review guidance follows the interface language while the actual polic
     }
     const help = button(page, t.aboutItem.replace('{name}', t.virtualPo));
     await help.click();
-    await expect(page.locator('.help-content')).toHaveText(t.poHelp);
+    await expect(page.locator('.info-tip-content')).toHaveText(t.poHelp);
     await page.keyboard.press('Escape');
     const settings = button(page, t.configurePo);
     await settings.click();

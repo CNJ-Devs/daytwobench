@@ -52,11 +52,11 @@ async function checkSelect(page: Page, label: string) {
 for (const mode of ['light', 'dark']) {
   test(`${mode} · launch, set preflight, keyboard navigation and configuration`, async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('.arm-table tbody tr')).toHaveCount(5);
+    await expect(page.locator('.workflow-panel .rail-card')).toHaveCount(5);
     await expect(page.locator('html')).not.toHaveClass(/dark/);
     if (mode === 'dark') await chooseTheme(page, 'dark');
     await page.reload();
-    await expect(combo(page, 'Evaluation set')).toBeVisible();
+    await expect(page.locator('#track')).toBeVisible();
     expect(await page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(mode === 'dark');
     await expect(combo(page, 'Model')).toContainText('GPT-6.3 Astra');
     await expect(page.locator('.brand img')).toHaveAttribute('src', '/daytwobench-mark-' + mode + '.svg');
@@ -66,7 +66,12 @@ for (const mode of ['light', 'dark']) {
     await expect(page.locator('.config .disclosure, .config input:not([type=hidden])')).toHaveCount(0);
     await shot(page, 'launcher-' + mode);
     await audit(page);
-    await checkSelect(page, 'Evaluation set');
+    const expand = page.locator('.task-panel .expand');
+    await expand.press('Enter');
+    await expect(page.getByRole('searchbox')).toBeFocused();
+    await expect(page.getByRole('dialog').getByRole('radio', { checked: true })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(expand).toBeFocused();
     await checkSelect(page, 'Virtual PO');
     await checkSelect(page, 'Isolation');
     await checkSelect(page, 'Model');
@@ -83,7 +88,7 @@ for (const mode of ['light', 'dark']) {
     await expect(combo(page, 'Reasoning effort')).toHaveText('low');
     await button(page, 'Apply').click();
     await expect(page.locator('.parameter-tags')).toContainText('low');
-    await expect(page.locator('.arm-table [role=checkbox][aria-checked=true]')).toHaveCount(1);
+    await expect(page.locator('.workflow-panel [role=checkbox][aria-checked=true]')).toHaveCount(1);
     await expect(page.locator('#arm-agent-default')).toBeChecked();
     await button(page, 'Select all').click();
     await button(page, 'Clear all').click();
@@ -92,22 +97,23 @@ for (const mode of ['light', 'dark']) {
     const slider = page.getByRole('slider', { name: 'Max concurrent sessions' });
     await slider.press('Home');
     await expect(slider).toHaveAttribute('aria-valuenow', '1');
-    await button(page, 'Configure Collaborative Comprehension').click();
-    await expect(combo(page, 'Judge model')).toHaveText('Follow main model');
-    await page.keyboard.press('Escape');
+    await expect(combo(page, 'Handoff QA')).toHaveText('Follow main');
+    await combo(page, 'Handoff QA').click();
+    await expect(page.getByRole('option').first()).toHaveText('Off');
+    await page.getByRole('option').first().click();
     await combo(page, 'Virtual PO').click();
     await page.getByRole('option', { name: 'Off (human replies)' }).click();
     await expect(combo(page, 'Virtual PO')).toHaveText('Off (human replies)');
     await button(page, 'Reset configuration').click();
-    await expect(page.locator('.arm-table [role=checkbox][aria-checked=true]')).toHaveCount(1);
+    await expect(page.locator('.workflow-panel [role=checkbox][aria-checked=true]')).toHaveCount(1);
     await expect(page.locator('#arm-agent-default')).toBeChecked();
     await expect(page.locator('.parameter-tags')).toContainText('persistent');
     await expect(combo(page, 'Virtual PO')).toHaveText('Strict Product Owner');
-    await expect(page.getByLabel('Judge model')).toBeHidden();
+    await expect(combo(page, 'Handoff QA')).toHaveText('Follow main');
     await button(page, 'Inspect Agent Default').click();
     await expect(page.getByRole('dialog')).toContainText('Built-in control');
     await page.keyboard.press('Escape');
-    await button(page, 'Set details').click();
+    await page.locator('#track').click();
     await expect(page.getByRole('dialog')).toContainText('Language');
     await page.keyboard.press('Escape');
     await button(page, 'Evaluation set preflight').click();
@@ -216,10 +222,9 @@ test('a long track exposes every ticket without pushing configuration behind 24 
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/');
   const panel = page.locator('.task-panel');
-  const pages = panel.locator('[data-page]');
-  await expect(pages).toHaveCount(6);
-  await expect(panel).toHaveAttribute('aria-roledescription', 'carousel');
-  await expect(panel.locator('.sequence li')).toHaveCount(4);
+  await expect(panel.locator('.rail-card')).toHaveCount(2);
+  await expect(page.locator('#track')).toContainText('E1–E4');
+  await expect(panel.locator('.sequence')).toHaveCount(0);
   expect((await page.locator('.config').boundingBox())!.y).toBeLessThan(950);
   for (const width of [1440, 1024, 690, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -232,30 +237,23 @@ test('a long track exposes every ticket without pushing configuration behind 24 
     });
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const initial = await geometry();
-    for (let i = 0; i < 6; i++) {
-      if (i % 2) await pages.nth(i - 1).press('ArrowRight');
-      else await pages.nth(i).click();
-      await expect(panel.locator('.sequence li > span:first-of-type')).toHaveText(tasks.slice(i * 4, i * 4 + 4).map(t => t.title));
-      await expect(panel.locator('.sequence [data-slot=badge]')).toHaveText(tasks.slice(i * 4, i * 4 + 4).map(t => 'E' + Math.ceil(t.order / 6)));
-      expect(await geometry()).toEqual(initial);
-    }
-    expect(await page.locator('.launch-plan').evaluate(el => [...el.querySelectorAll('*')].filter(node =>
-      /(scroll|auto)/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight).length)).toBe(0);
+    await page.locator('#track').press('Enter');
+    const drawer = page.getByRole('dialog');
+    await expect(drawer.locator('.sequence li > span:first-of-type')).toHaveText(tasks.map(t => t.title));
+    await expect(drawer.locator('.sequence [data-slot=badge]')).toHaveText(tasks.map(t => 'E' + Math.ceil(t.order / 6)));
+    await drawer.locator('.sequence li').last().scrollIntoViewIfNeeded();
+    await expect(drawer.locator('.sequence li').last()).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#track')).toBeFocused();
+    expect(await geometry()).toEqual(initial);
+    expect(await panel.locator('.rail').evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (width === 1440) { await shot(page, 'task-pages'); await audit(page); }
-    await pages.last().press('ArrowLeft');
-    await expect(pages.nth(4)).toHaveAttribute('aria-current', 'page');
-    expect(await geometry()).toEqual(initial);
   }
-  await button(page, 'Set details').click();
-  await expect(page.getByRole('dialog')).toContainText('Public ticket 24');
-  await page.keyboard.press('Escape');
-  await page.locator('#track').click();
-  await page.getByRole('option').last().click();
-  await expect(pages).toHaveCount(0);
-  await page.locator('#track').click();
-  await page.getByRole('option').first().click();
-  await expect(pages.first()).toHaveAttribute('aria-current', 'page');
+  await panel.getByRole('radio').last().click();
+  await expect(page.locator('#track')).toContainText('short');
+  await panel.getByRole('radio').last().press('ArrowLeft');
+  await expect(page.locator('#track')).toContainText('E1–E4');
 });
 
 test('skip link appears on keyboard focus and transfers focus to the workspace', async ({ page }) => {
@@ -295,15 +293,15 @@ test('schema constraints, focus recovery and unsaved changes never start an eval
   await expect(timeout).toHaveValue('0');
   await page.keyboard.press('Escape');
   await button(page, 'Discard changes').click();
-  await button(page, 'Configure rework test').click();
-  await combo(page, 'Maximum rework rounds').click();
-  await expect(page.getByRole('option')).toHaveText(['0', '1', '2']);
-  await page.getByRole('option', { name: '1', exact: true }).click();
-  await expect(combo(page, 'Maximum rework rounds')).toBeFocused();
-  await button(page, 'Close').click();
-  await page.locator('#reworkEnabled').click();
-  await button(page, 'Configure rework test').click();
-  await expect(combo(page, 'Maximum rework rounds')).toHaveText('1');
+  const rounds = page.getByRole('radiogroup', { name: 'Rework rounds' });
+  await expect(rounds.getByRole('radio')).toHaveText(['0', '1', '2']);
+  const one = rounds.getByRole('radio', { name: '1' });
+  await one.click();
+  await expect(one).toBeFocused();
+  await one.press('ArrowLeft');
+  await expect(rounds.getByRole('radio', { name: '0' })).toBeChecked();
+  await page.keyboard.press('ArrowRight');
+  await expect(one).toBeChecked();
   await audit(page);
 });
 
@@ -357,9 +355,9 @@ for (const width of [320, 390, 768, 1024]) {
   test(`${width}px · responsive navigation, tables and controls`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(smoke ? url('launcher') : '/');
-    await expect(page.locator('.arm-table')).toBeVisible();
+    await expect(page.locator('.workflow-panel')).toBeVisible();
     for (const [label, key, target] of [
-      ['Launcher', 'launcher', '.arm-table'], ['Launcher', 'live', '.event-stream'],
+      ['Launcher', 'launcher', '.workflow-panel'], ['Launcher', 'live', '.event-stream'],
       ['Forge', 'forge', '.item-detail .markdown'], ['Reports', 'evidence', '.audit'],
     ]) {
       if (!smoke && key !== 'launcher') continue;
@@ -381,12 +379,12 @@ for (const width of [320, 390, 768, 1024]) {
           parseFloat(style.paddingRight) - parseFloat(ring.right)) + parseFloat(ring.outlineOffset);
       });
       expect(clearance, 'Keep the focus ring clear of the tab label').toBeGreaterThanOrEqual(2);
-      if (key === 'live') await expect(page.locator('.arm-table')).toBeVisible();
+      if (key === 'live') await expect(page.locator('.workflow-panel')).toBeVisible();
     }
   });
 }
 
-test('workflow pages keep a stable footprint and selection spans every available page', async ({ page }) => {
+test('workflow rails keep a stable footprint and selection spans the filtered grid', async ({ page }) => {
   await page.route('**/api/adapters', async route => {
     const { adapters } = await (await route.fetch()).json();
     const base = adapters[0];
@@ -399,14 +397,20 @@ test('workflow pages keep a stable footprint and selection spans every available
   await expect(panel.locator('.counter')).toHaveText('0 / 31');
   await button(page, 'Select all').click();
   await expect(panel.locator('.counter')).toHaveText('31 / 31');
-  await expect(panel.locator('tbody tr')).toHaveCount(5);
-  await expect(panel.locator('.page-controls')).toContainText('1 / 7');
+  await expect(panel.locator('.rail-card')).toHaveCount(32);
   const before = (await panel.boundingBox())!.height;
   await button(page, 'Clear all').click();
   await button(page, 'Next page · Workflow arms').press('End');
-  await expect(panel.locator('tbody tr')).toHaveCount(2);
+  await expect(panel.locator('#arm-arm-31')).toBeInViewport();
+  await expect(button(page, 'Next page · Workflow arms')).toBeDisabled();
   await expect(panel.locator('.counter')).toHaveText('0 / 31');
-  await button(page, 'Select all').click();
+  await panel.locator('.expand').click();
+  const grid = page.getByRole('dialog');
+  await grid.getByRole('searchbox').fill('Method 31');
+  await expect(grid.locator('.rail-card')).toHaveCount(1);
+  await grid.getByRole('button', { name: 'Select all' }).click();
+  await expect(grid.locator('footer')).toContainText('31 selected');
+  await grid.getByRole('button', { name: 'Done' }).click();
   await expect(panel.locator('#arm-arm-31')).toBeDisabled();
   await expect(panel.locator('#arm-arm-30')).toBeChecked();
   await expect(panel.locator('.counter')).toHaveText('31 / 31');

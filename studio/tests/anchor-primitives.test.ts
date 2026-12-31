@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { expect, test, vi } from 'vitest';
 import {
-  forgeFromRunHref, hasRunReturnSource, openForgeFromRun, returnToRunHref, returnToSourceRun, runLink, showPage,
+  forgeFromRunHref, hasRunReturnSource, href, openForgeFromRun, returnToRunHref, returnToSourceRun, runLink, showPage,
 } from '../web/src/lib/client.js';
 
 // React and the JSX compiler settings belong to the web package.
@@ -36,6 +36,7 @@ test('navigation clears stale sources and preserves the selected arm on return',
   try {
     openForgeFromRun('a');
     expect(location.search).toBe(forgeFromRunHref('a'));
+    expect(new URLSearchParams(href({ tab: 'evidence' })).has('from')).toBe(false);
     showPage('evidence');
     expect(location.searchParams.has('from')).toBe(false);
     openForgeFromRun('a', 'b');
@@ -49,7 +50,11 @@ test('navigation clears stale sources and preserves the selected arm on return',
     location.searchParams.set('task', 'task-01');
     returnToSourceRun('a');
     expect(location.search).toBe('?tab=live&run=a&arm=b');
+    location.searchParams.set('pr', '1');
+    location.searchParams.set('issue', '2');
+    location.searchParams.set('sha', 'oldsha');
     openForgeFromRun('a', 'b');
+    expect(location.searchParams.has('issue')).toBe(false);
     expect(location.searchParams.has('pr')).toBe(false);
     expect(location.searchParams.has('sha')).toBe(false);
     expect(runLink('run-b').from).toBeNull();
