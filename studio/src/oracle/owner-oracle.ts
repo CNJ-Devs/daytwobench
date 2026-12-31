@@ -5,7 +5,7 @@ import type { Profile } from '../core/profiles.js';
 import { readLocalFile } from '../core/safe-files.js';
 import { responseSchema } from '../core/structured-output.js';
 import { emptyUsage, DecisionConfidence, OwnerDecisionClass, type ArmId, type OracleExchange, type RequestChannel, type TokenUsage } from '../core/types.js';
-import { containsClause, matchesClause, nativeBehaviors, parseProse, runBlindDecision } from './turn-supervisor.js';
+import { containsClause, matchesClause, nativeBehaviors, parseProse, runBlindDecision, throwBlindFailure } from './turn-supervisor.js';
 
 const requiredResponse = z.object({
   answer: z.string().trim().min(1).refine(text =>
@@ -256,6 +256,11 @@ ${JSON.stringify(data)}`;
     const result = await runBlindDecision(this.opts, owner ?? { model, reasoningEffort: 'medium' },
       schema, prompt, input.abortSignal, input.onUsage);
     usage = result.usage;
+    if (result.failure) {
+      // Contract: input.onUsage replaces this decision's contribution (see decisionUsage in turn-controller).
+      if (usage.totalTokens) input.onUsage?.(usage);
+      throwBlindFailure(result.failure, 'oracle');
+    }
     const planArray = typeof result.value === 'object' && result.value !== null &&
       Array.isArray((result.value as { answer?: unknown }).answer);
     if (behaviors || planArray) {
