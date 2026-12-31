@@ -8,7 +8,7 @@ import {
 import { ArmAvatar, HalfCapsuleReturn } from '@/components/AnchorPrimitives';
 import {
   active, clearForgeBoard, clearNavSource, hasRunReturnSource, href, navigate, returnToSourceRun,
-  runRevision, runUrl, useQuery, useResource,
+  runLink, runRevision, runUrl, useQuery, useResource,
 } from '@/lib/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -106,7 +106,12 @@ function Board({ run, runs, arm, labels }: {
         {arm && <ArmAvatar id={arm.armId} name={labels.get(arm.armId)!} />}
         <strong>{arm && labels.get(arm.armId)}</strong><code>{name}</code>
         {pr && <code><GitBranch size={14} aria-hidden="true" /> {pr.baseBranch}</code>}
-        <RunPicker runs={runs} run={run} />
+        <RunPicker runs={runs} run={run} onChange={id => {
+          const target = runs.find(r => r.runId === id);
+          if (!target) return;
+          const nextArm = arm && Object.hasOwn(target.arms, arm.armId) ? arm.armId : Object.keys(target.arms)[0];
+          navigate({ ...runLink(id), arm: nextArm ?? null });
+        }} />
         <div className="arm-picker"><Choice label={t('forgeArm')} value={arm?.armId ?? ''} icon={GitBranch}
           options={Array.from(labels, ([value, label]) => ({ value, label }))}
           onChange={id => navigate({ ...resetBoard, arm: id })} /></div>

@@ -128,9 +128,9 @@
   .run-operations { margin-top: 10px; overflow-wrap: anywhere; color: var(--secondary); font-size: 12.5px; }
   .run-operations code { overflow-wrap: anywhere; color: var(--foreground); }
   .run-operations > div:not(.run-picker):has(code) { background: var(--muted); border-radius: 6px; padding: 4px 8px; }
-  .run-operations button:not([role=combobox]), .run-notices button { max-width: 100%; white-space: normal; height: auto; min-height: 32px; }
+  .run-operations > div:not(.run-picker) button, .run-notices button { max-width: 100%; white-space: normal; height: auto; min-height: 32px; }
   @media (max-width: 660px) {
-    .run-header :is(.heading-cluster, .detail-top, .runtools) { gap: 5px; }
+    .run-header :is(.detail-top, .runtools) { gap: 5px; }
     .runtools :is(button, a) { width: 29px; height: 29px; border-radius: 8px; }
     .arm-metrics { margin-inline: 6px; gap: 10px; padding: 12px; }
     .run-header [aria-live] { max-width: 49%; }

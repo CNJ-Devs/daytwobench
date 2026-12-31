@@ -14,6 +14,8 @@ export function LiveComparison({ run, rows, labels, activity }: {
 }) {
   const { t, num, duration, apiLabel, statusLabel } = useI18n();
   const [preview, setPreview] = useState<{ key: string; pinned: boolean }>();
+  // Radix restores focus after the exit animation, once preview has been cleared.
+  const closingPinnedKey = useRef<string>(undefined);
   const timer = useRef<number>(undefined);
   const cancel = () => window.clearTimeout(timer.current);
   useEffect(() => cancel, []);
@@ -58,14 +60,16 @@ export function LiveComparison({ run, rows, labels, activity }: {
         <Metric label={t('ownerQuestions')} value={row.questions} max={questions}
           text={row.questions === undefined ? '—' : num(row.questions)} />
       </dl>
-      <TaskStrip>{run.arms[row.id].tasks.map((task, index) => {
+      {run.arms[row.id].tasks.length > 0 && <TaskStrip>{run.arms[row.id].tasks.map((task, index) => {
         const key = row.id + '/' + task.taskId;
         const open = preview?.key === key;
         const tick = num(index + 1);
-        const attempts = t('taskAttempts') + ' · ' + num(task.attempt);
+        const attempt = Number.isFinite(task.attempt) ? task.attempt : 0;
+        const attempts = t('taskAttempts') + ' · ' + num(attempt);
         const title = [tick, labels.get(row.id), task.taskId, task.title, statusLabel(task.status), attempts].join(' · ');
         return <Popover key={key} open={open} onOpenChange={show => {
           cancel();
+          if (!show && open && preview.pinned) closingPinnedKey.current = key;
           setPreview(old => show ? { key, pinned: true } : old?.key === key ? undefined : old);
         }}>
           <PopoverTrigger asChild>
@@ -78,13 +82,16 @@ export function LiveComparison({ run, rows, labels, activity }: {
                 if (open && !preview.pinned) { event.preventDefault(); cancel(); setPreview({ key, pinned: true }); }
               }}>
               <span className="tick">{tick}</span><span className="bar" />
-              <span className="attempt" aria-hidden="true">{Array.from({ length: Math.min(task.attempt, 4) }, (_, i) => <i key={i} />)}</span>
+              <span className="attempt" aria-hidden="true">{Array.from({ length: Math.min(attempt, 4) }, (_, i) => <i key={i} />)}</span>
             </button>
           </PopoverTrigger>
           <PopoverContent className="task-preview" side="top" sideOffset={10} collisionPadding={12}
             aria-label={title} onPointerEnter={cancel} onPointerLeave={leave}
             onOpenAutoFocus={event => { if (!preview?.pinned) event.preventDefault(); }}
-            onCloseAutoFocus={event => { if (!preview?.pinned) event.preventDefault(); }}>
+            onCloseAutoFocus={event => {
+              if (closingPinnedKey.current === key) closingPinnedKey.current = undefined;
+              else event.preventDefault();
+            }}>
             <strong>{task.taskId} · {task.title}</strong>
             <div>{labels.get(row.id)} <Status value={task.status} /></div>
             <span>{attempts}</span>
@@ -92,7 +99,7 @@ export function LiveComparison({ run, rows, labels, activity }: {
             <ForgeLink run={run.runId} arm={row.id} />
           </PopoverContent>
         </Popover>;
-      })}</TaskStrip>
+      })}</TaskStrip>}
     </article>)}
   </section>;
 }

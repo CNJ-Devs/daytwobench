@@ -95,7 +95,9 @@ export function useRunFilters() {
   return { status, search, controls, statusControl, searchControl };
 }
 
-export const RunPicker = memo(function RunPicker({ runs, run, filterable = false }: { runs: RunState[]; run?: RunState; filterable?: boolean }) {
+export const RunPicker = memo(function RunPicker({ runs, run, filterable = false, onChange }: {
+  runs: RunState[]; run?: RunState; filterable?: boolean; onChange?: (id: string) => void;
+}) {
   const { t, runLabel, statusLabel, num } = useI18n();
   const { status, search, controls } = useRunFilters();
   const visible = filterable ? filterRuns(runs, status, search, run) :
@@ -111,7 +113,7 @@ export const RunPicker = memo(function RunPicker({ runs, run, filterable = false
         return { ...option, hint: [statusLabel(value, r.pauseReason), cue, r.runId].join(' · '),
           prefix: <span className="run-prefix"><Status value={value} pauseReason={r.pauseReason} /><code>{cue}</code></span> };
       })}
-      onChange={id => navigate(runLink(id))} />
+      onChange={onChange ?? (id => navigate(runLink(id)))} />
     {filterable && <Popover>
       <PopoverTrigger asChild><Button variant={status === 'all' && !search ? 'outline' : 'default'} size="icon"
         aria-label={t('filterRuns')} title={t('filterRuns')}><ListFilter aria-hidden="true" /></Button></PopoverTrigger>

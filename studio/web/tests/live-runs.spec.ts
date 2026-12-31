@@ -444,6 +444,13 @@ test('task ruler scrolls to both bounds and previews can be pinned and dismissed
   await expect(preview).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(preview).toBeHidden();
+  await expect(tick).toBeFocused();
+  await tick.press('Enter');
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(preview.getByRole('link')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tick).toBeFocused();
   await tick.click();
   await page.locator('.run-header h1').click();
   await expect(preview).toBeHidden();
@@ -452,4 +459,58 @@ test('task ruler scrolls to both bounds and previews can be pinned and dismissed
   await ruler.locator('.task-cell').last().focus();
   await expect(ruler.getByRole('button', { name: catalog.en.laterTasks })).toBeDisabled();
   await layout(page);
+});
+
+test('budget-exhausted resume requires a higher limit and sends the selected budget', async ({ page }) => {
+  const detail = await mockRuns(page);
+  const { arm, peer } = pause(detail);
+  detail.state.gateStatus = 'PASS';
+  detail.state.pauseReason = 'budget_exceeded';
+  arm.status = 'completed';
+  delete arm.pauseReason;
+  peer.maxTotalTokens = 1_000_000;
+  await page.route('**/api/runs/current-trial/resume', route => route.fulfill({ status: 202, json: { ok: true } }));
+  await page.goto(mission);
+  await page.getByRole('button', { name: catalog.en.resumeRun }).click();
+  const dialog = page.getByRole('alertdialog');
+  const input = dialog.getByRole('spinbutton');
+  const resume = dialog.getByRole('button', { name: catalog.en.resumeRun });
+  await expect(input).toHaveAttribute('min', '1000001');
+  await expect(resume).toBeDisabled();
+  await input.fill('1000000');
+  await expect(resume).toBeDisabled();
+  await input.fill('1000001');
+  await expect(resume).toBeEnabled();
+  const request = page.waitForRequest('**/api/runs/current-trial/resume');
+  await resume.click();
+  expect((await request).postDataJSON()).toEqual({ maxTotalTokens: 1_000_001 });
+});
+
+test('partial task records and mobile run controls stay usable', async ({ page }) => {
+  const { state } = await mockRuns(page);
+  const [arm, peer] = Object.values(state.arms);
+  Reflect.deleteProperty(arm.tasks[0], 'attempt');
+  peer.tasks = [];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(mission);
+  await expect(page.locator('.task-ruler')).toHaveCount(1);
+  await expect(page.locator('.task-cell').first()).toHaveAccessibleName(/Attempts · 0$/);
+  await expect(page.getByRole('button', { name: catalog.en.filterRuns })).toHaveCSS('height', '36px');
+  await expect(page.locator('.run-header .heading-cluster')).toHaveCSS('gap', '5px');
+  await layout(page);
+});
+
+test('notifications localize onboarding and omit empty event context', async ({ page }) => {
+  const detail = await mockRuns(page);
+  const event = { runId: detail.state.runId, ts: detail.state.createdAt, payload: {} };
+  detail.recentEvents = [
+    { ...event, seq: 1, type: 'run.status' },
+    { ...event, seq: 2, type: 'task.status', armId: 'agent-default', taskId: 'onboarding' },
+  ];
+  await page.addInitScript(() => localStorage.setItem('daytwobench-locale', 'de'));
+  await page.goto(mission);
+  await page.getByRole('button', { name: catalog.de.runNotifications }).click();
+  const notices = page.locator('.run-notices p');
+  await expect(notices.first()).toContainText('agent-default · ' + catalog.de['api.onboarding']);
+  await expect(notices.last().locator('br')).toHaveCount(0);
 });

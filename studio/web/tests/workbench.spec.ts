@@ -528,3 +528,35 @@ test('Forge grid, workspace navigation and source-aware return', async ({ page }
   await button(page, 'Back to launcher').click();
   await expect(page.locator('.arm-table')).toBeVisible();
 });
+
+test('Forge grid keeps the run picker compact on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?tab=forge');
+  await expect(page.locator('.workspace-card').first()).toBeVisible();
+  const picker = page.locator('.page-heading .run-picker');
+  await expect(picker).toBeVisible();
+  expect((await picker.boundingBox())!.height).toBeLessThanOrEqual(44);
+  await layout(page);
+});
+
+test('Forge board run switching keeps a matching arm or falls back to the first arm', async ({ page }) => {
+  const source = smoke!;
+  const matching = { ...source, runId: 'matching-run' };
+  const fallback = { ...source, runId: 'fallback-run', arms: { 'agent-default': source.arms['agent-default'] } };
+  await page.route('**/api/runs', route => route.fulfill({ json: { runs: [source, matching, fallback] } }));
+  for (const target of [matching, fallback]) {
+    await page.route('**/api/runs/' + target.runId + '/forge/*', async route => {
+      const arm = route.request().url().split('/').pop();
+      const board = await page.request.get('/api/runs/' + source.runId + '/forge/' + arm);
+      await route.fulfill({ json: { ...await board.json(), runId: target.runId } });
+    });
+  }
+  await page.goto(url('forge', 'fixture-alpha') + '&pr=1&diff=1&view=prs&from=run');
+  for (const [id, arm] of [[matching.runId, 'fixture-alpha'], [fallback.runId, 'agent-default']]) {
+    await combo(page, 'Run').click();
+    await page.getByRole('option').filter({ hasText: id.slice(-6) }).click();
+    await expect(page).toHaveURL('/?tab=forge&run=' + id + '&arm=' + arm);
+    await expect(page.locator('.workspace-header')).toBeVisible();
+    await expect(page.locator('.forge-toolbar')).toBeVisible();
+  }
+});

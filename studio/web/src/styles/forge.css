@@ -87,7 +87,6 @@
 }
 
 @layer pages {
-  .page-heading:has(+ .workspace-grid) .run-picker { flex: none; }
   .workspace-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--gutter); }
   .workspace-card { text-align: start; padding: var(--pad); display: flex; flex-direction: column;
     gap: 8px; font-size: 13px; color: var(--secondary); min-height: 220px; overflow-wrap: anywhere; }
@@ -103,6 +102,7 @@
   .workspace-counts svg { width: 15px; height: 15px; }
   .workspace-header { padding-block: 15px; }
   .workspace-header .detail-top { position: relative; padding-left: var(--pad); }
+  .workspace-header .detail-top:not(:has(.half-capsule-return)) { padding-right: var(--pad); }
   .workspace-header .detail-top [data-slot=badge] { max-width: 42%; }
   .workspace-header .half-capsule-return { max-width: 95%; overflow: hidden; }
   .workspace-header .repo-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px;

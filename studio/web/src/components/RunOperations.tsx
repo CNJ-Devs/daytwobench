@@ -92,8 +92,12 @@ export function Notifications({ onBlocked, events }: { events: StudioEvent[]; on
       {window.Notification && <Button variant="outline" aria-pressed={enabled} onClick={() => void toggle()}>
         {enabled ? <BellRing /> : <Bell />}{t('liveNotify')}</Button>}
       {!events.length && <p>{t('noEvents')}</p>}
-      {events.map(event => <p key={event.seq}><time>{clock(event.ts)}</time> {apiLabel(event.type)}
-        <br />{[event.armId, event.taskId].filter(Boolean).join(' · ')}</p>)}
+      {events.map(event => {
+        const task = event.taskId === 'onboarding' ? apiLabel(event.taskId) : event.taskId;
+        const context = [event.armId, task].filter(Boolean).join(' · ');
+        return <p key={event.seq}><time>{clock(event.ts)}</time> {apiLabel(event.type)}
+          {context && <><br />{context}</>}</p>;
+      })}
     </PopoverContent>
   </Popover>;
 }
