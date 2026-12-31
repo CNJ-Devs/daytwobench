@@ -30,6 +30,25 @@ export function resetsReply(type: unknown) {
   return ['agent_message', 'command_execution', 'file_change', 'file_read', 'tool_call', 'mcp_tool_call'].includes(str(type));
 }
 
+const userInputTools = new Set(['request_user_input', 'request_user_input_async']);
+const waitTools = new Set(['sleep', 'sleep_tool', 'clock.sleep']);
+export function toolCallName(item: unknown) {
+  if (!isRecord(item) || item.type !== 'tool_call') return '';
+  return (str(item.name).trim() || str(item.tool).trim()).toLowerCase();
+}
+export function isUserInputToolItem(item: unknown) {
+  return userInputTools.has(toolCallName(item));
+}
+export function isWaitOrInputToolItem(item: unknown) {
+  if (!isRecord(item)) return false;
+  if (item.type === 'sleep') return true;
+  const name = toolCallName(item);
+  return waitTools.has(name) || userInputTools.has(name);
+}
+export function itemResetsReply(item: Json) {
+  return resetsReply(item.type) && !isWaitOrInputToolItem(item);
+}
+
 const shells = new Set(['bash', 'shell', 'terminal']);
 const actionFailed = (status: unknown) =>
   status === 'failed' || status === 'declined' || status === 'cancelled' || status === 'error';
@@ -37,7 +56,7 @@ const actionFailed = (status: unknown) =>
 const readTools = new Set(['read', 'readfile', 'read_file']);
 export function mayChangeWorkspace(item: Json) {
   return item.type === 'command_execution' || item.type === 'file_change' || item.type === 'mcp_tool_call' ||
-    item.type === 'tool_call' && !readTools.has(str(item.name).toLowerCase());
+    item.type === 'tool_call' && !readTools.has(toolCallName(item)) && !isWaitOrInputToolItem(item);
 }
 
 export const sessionId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,191}$/;
@@ -49,6 +68,7 @@ export class HarnessEvents {
   finishReason?: 'length' | 'content_filter';
   usage = emptyUsage();
   performedWork = false;
+  awaitingUserInput = false;
   commands: CommandTrace[] = [];
   fileChanges: FileChangeTrace[] = [];
   errors: string[] = [];
@@ -258,6 +278,7 @@ export class HarnessEvents {
       }
       this.terminal = this.delivered = false;
       this.finalMessage = '';
+      this.awaitingUserInput = false;
     }
     if (this.terminal) throw new Error('Unexpected event after turn termination.');
     if (event.type === 'turn.cancelled') this.cancelled = true;
@@ -266,6 +287,7 @@ export class HarnessEvents {
       const receipt = parseTurnUsage(event.usage);
       this.usage = addUsage(this.usage, receipt);
       if (receipt.totalTokens) this.progress?.(this.usage.totalTokens);
+      this.awaitingUserInput = false;
       this.terminal = this.delivered = true;
       return;
     }
@@ -273,7 +295,11 @@ export class HarnessEvents {
     if (event.type === 'context.compacted') this.emit({ type: event.type });
     if (event.type === 'item.started' || event.type === 'item.completed') {
       if (!isEventItem(event.item)) throw new Error('Invalid harness item.');
-      if (resetsReply(event.item.type)) this.finalMessage = '';
+      if (itemResetsReply(event.item)) {
+        this.finalMessage = '';
+        if (event.item.type !== 'agent_message') this.awaitingUserInput = false;
+      }
+      if (isUserInputToolItem(event.item)) this.awaitingUserInput = true;
       this.performedWork ||= mayChangeWorkspace(event.item);
       const item = event.item;
       const id = typeof item.id === 'string' || typeof item.id === 'number' ? item.id : undefined;
@@ -298,7 +324,7 @@ export class HarnessEvents {
       else if (item.type === 'tool_call') {
         const input = obj(item.input);
         const code = item.exit_code ?? item.exitCode ?? input.exit_code ?? input.exitCode;
-        this.tool(item.name, input, failed, code, item.status === 'completed');
+        this.tool(toolCallName(item), input, failed, code, item.status === 'completed');
       }
       else if (item.type === 'error' && item.severity !== 'warning') this.failed();
     }

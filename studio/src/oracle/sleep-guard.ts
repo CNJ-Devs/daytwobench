@@ -1,3 +1,4 @@
+import { isUserInputToolItem, toolCallName } from '../core/harness-events.js';
 import { isRecord } from '../core/input.js';
 
 // The ordinary idle timer sees each poll as activity. Require repeated sleeps
@@ -14,24 +15,48 @@ function forgePoll(script: string) {
   return cli === '$FORGE_CLI' || /^(?:[^$`;&|<>]*\/)?forge-cli\.mjs$/.test(cli);
 }
 
-export function sleepGuard() {
+export interface SleepGuardOptions {
+  allowAsyncUserInput?: boolean;
+}
+
+export function sleepGuard(options: SleepGuardOptions = {}) {
   const workers = new Set<string>();
   const observed = new Set<unknown>();
+  const completedActivities = new Set<unknown>();
+  let allowAsync = options.allowAsyncUserInput ?? true;
+  let awaitingUserInput = false;
   let since: number | undefined;
   let waits = 0;
   let polling: { command: string; since: number; count: number } | undefined;
-  function reset() {
+  function resetWaits() {
     observed.clear();
     since = undefined;
     polling = undefined;
     waits = 0;
   }
+  function reset() {
+    resetWaits();
+    awaitingUserInput = false;
+    if (!workers.size) completedActivities.clear();
+  }
   function stalled(event: Record<string, unknown>) {
     const { item, type } = event;
+    if (type === 'transport.fallback' && typeof event.transport === 'string') {
+      allowAsync = event.transport === 'app-server';
+      return false;
+    }
     if ((type !== 'item.started' && type !== 'item.completed') || !isRecord(item) || item.type === 'reasoning') return false;
-    if ((item.type === 'subagent_activity' || item.type === 'sub_agent_activity') && typeof item.agent_thread_id === 'string') {
-      if (item.kind === 'completed' || item.kind === 'interrupted') workers.delete(item.agent_thread_id);
-      else workers.add(item.agent_thread_id);
+    if (item.type === 'subagent_activity' || item.type === 'sub_agent_activity') {
+      if (item.kind === 'completed' || item.kind === 'interrupted') {
+        if (typeof item.agent_thread_id === 'string') workers.delete(item.agent_thread_id);
+        else if (workers.size > 0 && (item.id === undefined ? type === 'item.completed' : !completedActivities.has(item.id))) {
+          if (item.id !== undefined) completedActivities.add(item.id);
+          const target = workers.has('unknown') ? 'unknown' : workers.values().next().value;
+          if (target !== undefined) workers.delete(target);
+        }
+      } else if (typeof item.agent_thread_id === 'string') {
+        workers.add(item.agent_thread_id);
+      }
     }
     if (item.type === 'collab_tool_call') {
       if (Array.isArray(item.receiver_thread_ids)) {
@@ -47,13 +72,24 @@ export function sleepGuard() {
     }
     // Some harnesses report delegation without an agent ID or completion state.
     // In that case there is no reliable evidence that the worker has finished.
-    const tool = item.type === 'tool_call' ? item.name ?? item.tool : item.type;
-    const lower = String(tool).toLowerCase();
+    const lower = item.type === 'tool_call' ? toolCallName(item) : String(item.type).toLowerCase();
     if (['agent', 'task', 'spawn_agent'].includes(lower)) workers.add('unknown');
+    if (isUserInputToolItem(item)) {
+      resetWaits();
+      awaitingUserInput = true;
+      return false;
+    }
     const command = item.type === 'command_execution' && typeof item.command === 'string' ? item.command.trim() : '';
     const script = shell.exec(command)?.[2] ?? command;
     const waiting = lower === 'sleep' || lower === 'sleep_tool' || lower === 'clock.sleep' || sleep.test(script);
-    if (workers.size || (!waiting && !forgePoll(script))) { reset(); return false; }
+    if (workers.size) { resetWaits(); return false; }
+    if (!waiting && !forgePoll(script)) {
+      if (item.type === 'agent_message') resetWaits();
+      else reset();
+      return false;
+    }
+    // One-way transports cannot deliver an async user reply; abort on the first wait instead of idling 15 minutes.
+    if (!allowAsync && awaitingUserInput && waiting) return true;
     // Count one call even when both its start and completion are visible.
     if (item.id === undefined ? type === 'item.started' : observed.has(item.id)) return false;
     if (item.id !== undefined) observed.add(item.id);

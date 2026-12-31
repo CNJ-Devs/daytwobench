@@ -1,5 +1,5 @@
 import { isRecord, optionalJson } from './input.js';
-import { isEventItem, isTurnEnd, mayChangeWorkspace, resetsReply, turnReceipt } from './harness-events.js';
+import { isEventItem, isTurnEnd, isUserInputToolItem, itemResetsReply, mayChangeWorkspace, turnReceipt } from './harness-events.js';
 import { cliChoices } from './model-contract.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -108,6 +108,7 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
   let threadId: string | null = opts.resumeThreadId ? redactSecrets(opts.resumeThreadId) : null;
   let finalMessage = '';
   let performedWork = false;
+  let awaitingUserInput = false;
   let completed = false, failed = false, cancelled = false, terminal = false;
   let activeThread: boolean = false, malformed: boolean = false, identityMismatch: boolean = false;
   let usage: TokenUsage = emptyUsage();
@@ -135,6 +136,7 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
   function malformedEvent() {
     malformed = failed = true;
     finalMessage = '';
+    awaitingUserInput = false;
     errors.push('Malformed Codex event.');
   }
   const onLine = guarded(line => {
@@ -178,7 +180,11 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
       activeThread = true;
     } else if ((rawType === 'item.started' || rawType === 'item.completed') && rawItem && item) {
       activeThread = true;
-      if (resetsReply(rawItem.type)) finalMessage = '';
+      if (itemResetsReply(rawItem)) {
+        finalMessage = '';
+        if (rawItem.type !== 'agent_message') awaitingUserInput = false;
+      }
+      if (!appServer && isUserInputToolItem(rawItem)) awaitingUserInput = true;
       performedWork ||= mayChangeWorkspace(rawItem);
       if (rawType === 'item.started') return emit(event);
       if (rawItem.type === 'agent_message') {
@@ -203,12 +209,18 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
     } else if (rawType === 'turn.started') {
       completed = false;
       finalMessage = '';
+      awaitingUserInput = false;
     } else if (rawType === 'turn.cancelled') {
       cancelled = true;
+      awaitingUserInput = false;
     } else if (rawType === 'turn.completed') {
       completed = true;
+      awaitingUserInput = false;
     } else if (rawType === 'error' || rawType === 'turn.failed') {
-      if (rawType === 'turn.failed') failed = true;
+      if (rawType === 'turn.failed') {
+        failed = true;
+        awaitingUserInput = false;
+      }
       const detail = isRecord(event.error) ? event.error.message : undefined;
       const message = String(event.message ?? detail ?? JSON.stringify(event));
       if (failed) terminalStatus = responseStatus(message);
@@ -264,6 +276,7 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
     ...(res.resumeFailed && { resumeFailed: true }),
     ...(res.startFailure && { startFailure: res.startFailure }),
     ...(Boolean(malformed) && { protocolError: true }),
+    ...(Boolean(awaitingUserInput) && { awaitingUserInput: true }),
     transportInterrupted: !terminal && !res.cancelled && !res.timedOut && !errors.length,
     threadId, finalMessage, usage, warnings, errors, commands, fileChanges, performedWork,
   };

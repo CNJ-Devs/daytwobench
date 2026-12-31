@@ -62,6 +62,7 @@ export interface TurnResult {
   exitCode: number | null;
   timedOut: boolean;
   idleStalled?: boolean;
+  awaitingUserInput?: boolean;
   cancelled: boolean;
   threadId: string | null;
   finalMessage: string;
@@ -124,13 +125,17 @@ export function externalHarness(record: HarnessDefinition, model: HarnessModel, 
             malformed = true;
             stream.errors.push('The agent did not report a resumable session.');
           }
+          const stalledMessage = !malformed && !stream.errors.length && stream.awaitingUserInput && !stream.wasCancelled &&
+            (res.cancelled || res.timedOut) ? stream.finalMessage : '';
           stream.finish(success);
           return {
             ok: success && !stream.errors.length && !!stream.finalMessage.trim(),
-            process: stream.wasCancelled ? { ...res, cancelled: true } : res, threadId: stream.threadId, finalMessage: stream.finalMessage, usage: stream.usage,
+            process: stream.wasCancelled ? { ...res, cancelled: true } : res, threadId: stream.threadId,
+            finalMessage: stream.finalMessage || stalledMessage, usage: stream.usage,
             warnings: warnings ? ['The CLI wrote diagnostics to stderr.'] : [], errors: stream.errors,
             commands: stream.commands, fileChanges: stream.fileChanges, performedWork: stream.performedWork,
             transportInterrupted, finishReason: stream.finishReason, ...(malformed && { protocolError: true }),
+            ...(stream.awaitingUserInput && !malformed && { awaitingUserInput: true }),
           };
         } catch (error) {
           if (stream.usage.totalTokens) opts.onInterruptedUsage?.(stream.usage);

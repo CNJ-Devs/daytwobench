@@ -1120,3 +1120,47 @@ it('redacts sensitive fields inside structured query_params and queryParams obje
     queryParams: { key: '[REDACTED]', auth: '[REDACTED]', 'api-version': '2025-01-01' },
   });
 });
+
+it('preserves finalMessage and awaitingUserInput across wait/input tools in exec turns until workspace work runs', async () => {
+  spawn.mockImplementationOnce(async ({ onStdoutLine }) => {
+    for (const item of [
+      { type: 'agent_message', text: 'Should we ship only to Canada?' },
+      { type: 'tool_call', name: 'request_user_input_async' },
+      { type: 'sleep' },
+      { type: 'tool_call', tool: 'clock.sleep' },
+    ]) onStdoutLine?.(JSON.stringify({ type: 'item.completed', item }));
+    return { ...success, exitCode: null, cancelled: true };
+  });
+  expect(await runCodexTurn(turn())).toMatchObject({
+    ok: false,
+    cancelled: true,
+    finalMessage: 'Should we ship only to Canada?',
+    awaitingUserInput: true,
+    performedWork: false,
+  });
+
+  spawn.mockImplementationOnce(async ({ onStdoutLine }) => {
+    for (const item of [
+      { type: 'agent_message', text: 'Should we ship only to Canada?' },
+      { type: 'tool_call', name: 'request_user_input_async' },
+      { type: 'command_execution', command: 'git status', exit_code: 0, status: 'completed' },
+    ]) onStdoutLine?.(JSON.stringify({ type: 'item.completed', item }));
+    onStdoutLine?.('{"type":"turn.completed"}');
+    return success;
+  });
+  const cleared = await runCodexTurn(turn());
+  expect(cleared).toMatchObject({ ok: false, finalMessage: '', performedWork: true });
+  expect(cleared.awaitingUserInput).toBeUndefined();
+
+  spawn.mockImplementationOnce(async ({ onStdoutLine }) => {
+    for (const item of [
+      { type: 'agent_message', text: 'Should we ship only to Canada?' },
+      { type: 'tool_call', name: 'request_user_input_async' },
+    ]) onStdoutLine?.(JSON.stringify({ type: 'item.completed', item }));
+    onStdoutLine?.('{"type":"turn.completed"}');
+    return success;
+  });
+  const finished = await runCodexTurn(turn());
+  expect(finished).toMatchObject({ ok: true, finalMessage: 'Should we ship only to Canada?', performedWork: false });
+  expect(finished.awaitingUserInput).toBeUndefined();
+});
