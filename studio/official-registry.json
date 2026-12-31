@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "version": "0.1.0",
-  "releaseId": "v0.1.0-60a45b8aff85af9f",
-  "engineDigest": "60a45b8aff85af9f20819ebf4cf9f776f17721bfec66b6ba0d3ee017a7ac9344",
+  "releaseId": "v0.1.0-689f8761fbf61345",
+  "engineDigest": "689f8761fbf61345135df360d866f77907e2cf551e3341bd0c4dc14736b714e8",
   "workflows": {
     "agent-default": "66b0bcbd6168dd8d9ced14f5f5acae0529f7b0211bfdd76cd64e94ac7250f79e"
   },

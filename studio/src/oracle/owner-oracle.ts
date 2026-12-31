@@ -257,6 +257,7 @@ ${JSON.stringify(data)}`;
       schema, prompt, input.abortSignal, input.onUsage);
     usage = result.usage;
     if (result.failure) {
+      // Contract: input.onUsage replaces this decision's contribution (see decisionUsage in turn-controller).
       if (usage.totalTokens) input.onUsage?.(usage);
       throwBlindFailure(result.failure, 'oracle');
     }

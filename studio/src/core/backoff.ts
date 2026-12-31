@@ -168,7 +168,7 @@ export async function retryTurn(runner: TurnRunner, opts: TurnOptions,
         (fault || !opts.ephemeral && !turn.cancelled && (turn.idleStalled || !turn.ok && !turn.timedOut))) {
       onInterrupted?.(turn);
       throw new ExecutionFaultError(
-        { category: 'infrastructure', reason: 'transport' },
+        { category: 'infrastructure', reason: 'unresumable' },
         'Transport interrupted after work began without a resumable session.',
       );
     }

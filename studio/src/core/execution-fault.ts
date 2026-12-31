@@ -2,6 +2,7 @@ export type ProviderLimitReason = 'quota_exhausted' | 'rate_limited';
 
 export type InfrastructureFaultReason =
   | 'transport'
+  | 'unresumable'
   | 'rejected'
   | 'protocol'
   | 'unconfirmed'

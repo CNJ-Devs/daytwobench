@@ -189,6 +189,11 @@ describe('backoff retryTurn typed ExecutionFault propagation', () => {
       name: 'ExecutionFaultError',
       fault: { category: 'infrastructure', reason: 'unconfirmed' },
     });
+    await expect(run({ threadId: null, performedWork: true, errors: ['ECONNRESET'] })).rejects.toMatchObject({
+      name: 'ExecutionFaultError',
+      fault: { category: 'infrastructure', reason: 'unresumable' },
+      message: 'Transport interrupted after work began without a resumable session.',
+    });
     await expect(run({ finishReason: 'length', status: 422 })).rejects.toBeInstanceOf(ModelRequestError);
   });
 });
