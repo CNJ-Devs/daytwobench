@@ -1456,3 +1456,34 @@ it('canonicalizes symlinked or /tmp workRoot in mutationAudit before generating 
   expect(res.status).toBe(1);
   expect(() => audit.verify(1)).not.toThrow();
 });
+
+it('accepts an in-test Node TAP TypeError while blocking module-load and loader TypeErrors', async () => {
+  qualityFixture();
+  write(source('seed/src/calc.mjs'), 'export const value = 1;\nexport const payload = () => (value === 1 ? { code: 1 } : null);\n');
+  write(source('seed/src/calc.test.mjs'), [
+    "import test from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import { payload } from './calc.mjs';",
+    "test('handles vendor payload', () => { assert.equal(payload().code, 1); });",
+  ].join('\n'));
+  const inTest = await selfTestTrack(track);
+  expect(inTest.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(inTest.checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+
+  const fault = source('graders/faults.mjs');
+  const originalFault = fs.readFileSync(fault, 'utf8');
+  write(fault, originalFault.replace("replace('1;', '2;')", "replace('1;', '1; const broken = null; broken.code;')"));
+  const topLevel = await selfTestTrack(track);
+  expect(topLevel.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(topLevel.checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+
+  write(fault, originalFault);
+  write(source('seed/src/calc.test.mjs'), [
+    "import test from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "test('loader failure inside test', async () => { if (value !== 1) await import('#missing-subpath'); });",
+  ].join('\n'));
+  const loaderInTest = await selfTestTrack(track);
+  expect(loaderInTest.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(loaderInTest.checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+}, 60000);

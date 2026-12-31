@@ -3,7 +3,7 @@ import { isRecord } from './input.js';
 import { readField, tokenCount } from './model-contract.js';
 import { addUsage, emptyUsage, parseTurnUsage, type CommandTrace, type FileChangeTrace } from './types.js';
 import { redactSecrets, turnCounters } from './codex-home.js';
-import type { HarnessDefinition } from './harness-registry.js';
+import type { ExternalHarnessDefinition } from './harness-registry.js';
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => isRecord(value) ? value : {};
@@ -84,7 +84,7 @@ export class HarnessEvents {
   private readonly claudeReceipts = new Map<string, number[]>();
   private stepIds = new Set<string>();
   private openCodeText = '';
-  constructor(private readonly spec: HarnessDefinition, resume: string | null | undefined,
+  constructor(private readonly spec: ExternalHarnessDefinition, resume: string | null | undefined,
     private readonly emit: (value: Json) => void, private readonly cwd: string,
     private readonly progress?: (tokens: number) => void) {
     if (resume && !sessionId.test(resume)) throw new Error('Invalid harness session.');

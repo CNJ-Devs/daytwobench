@@ -14,7 +14,7 @@ import * as docker from '../src/core/docker.js';
 import { dockerAccess, dockerProvider, ModelBridge } from '../src/core/docker-provider.js';
 import { externalHarness, type TurnOptions } from '../src/core/harness.js';
 import { HarnessEvents } from '../src/core/harness-events.js';
-import { builtInDefinition, checkHarness, harnessDigest } from '../src/core/harness-registry.js';
+import { builtInDefinition, checkHarness, harnessDigest, HarnessSchema, isExternalHarness, runHarness, saveHarness } from '../src/core/harness-registry.js';
 import { ModelSchema, type HarnessModel } from '../src/core/models.js';
 import * as offline from '../src/core/offline.js';
 import { parsePort } from '../src/core/port.js';
@@ -139,25 +139,50 @@ it.each(['protectedBaseline', 'protectedObserved'])('allows private field names 
     .toEqual({ nested: {}, [name]: hashes });
 });
 
+it('splits native codex-cli schema from external harnesses with args and resumeArgs', () => {
+  const native = builtInDefinition('codex-cli');
+  expect('args' in native).toBe(false);
+  expect('resumeArgs' in native).toBe(false);
+  expect('fields' in native).toBe(false);
+  expect(isExternalHarness(native)).toBe(false);
+  expect(HarnessSchema.safeParse({ ...native, id: 'fixture', executable: 'fixture' }).success).toBe(false);
+  for (const id of ['claude-code', 'opencode'] as const) {
+    const ext = builtInDefinition(id);
+    expect(isExternalHarness(ext)).toBe(true);
+    expect(ext.args.length).toBeGreaterThan(0);
+    expect(ext.resumeArgs.length).toBeGreaterThan(0);
+  }
+  const dir = local('legacy-native');
+  const saved = saveHarness(dir, native);
+  const config = {} as Parameters<typeof runHarness>[1]['config'];
+  expect(runHarness(dir, { config, ...saved })).toEqual(native);
+  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ ...native, args: ['exec'], resumeArgs: ['resume', '{{sessionId}}'] }));
+  expect(() => runHarness(dir, { config, ...saved })).toThrow();
+});
+
 it.each(['openai', 'codex', '--model'])('loads and fingerprints built-ins independently of provider value %s', placeholder => {
-  const native = builtInDefinition('codex-cli')!;
+  const native = builtInDefinition('codex-cli');
   write(local('personal/.codex/config.toml'), provider('experimental_bearer_token = "' + placeholder + '"'));
   const check = `
     await import('./src/agent-cli.ts');
     const { builtInDefinition, HarnessSchema, portableHarness, runHarness, saveHarness } = await import('./src/core/harness-registry.ts');
     const record = builtInDefinition('codex-cli');
+    const external = builtInDefinition('claude-code');
     const saved = saveHarness(process.env.HOME, record);
     const loaded = runHarness(process.env.HOME, { config: {}, ...saved });
-    const custom = { ...record, id: 'fixture', executable: 'fixture', displayName: 'Fixture ' + process.argv[1] };
+    const nativeCustom = { ...record, id: 'fixture', executable: 'fixture', displayName: 'Fixture' };
+    const custom = { ...external, id: 'fixture', executable: 'fixture', displayName: 'Fixture ' + process.argv[1] };
     const portable = portableHarness(loaded, process.env.HOME);
     const edited = portableHarness({ ...loaded, displayName: custom.displayName }, process.env.HOME);
     console.log(JSON.stringify({ loaded, portable, edited: edited.displayName,
-      digest: saved.harnessDigest, accepted: HarnessSchema.safeParse(custom).success }));
+      digest: saved.harnessDigest,
+      nativeAccepted: HarnessSchema.safeParse(nativeCustom).success,
+      accepted: HarnessSchema.safeParse(custom).success }));
   `;
   const result = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', check, '--', placeholder],
     { encoding: 'utf8' });
   expect(JSON.parse(result)).toEqual({ loaded: native, portable: native, edited: 'Fixture [REDACTED]',
-    digest: harnessDigest(native), accepted: false });
+    digest: harnessDigest(native), nativeAccepted: false, accepted: false });
 });
 
 function options(): TurnOptions {

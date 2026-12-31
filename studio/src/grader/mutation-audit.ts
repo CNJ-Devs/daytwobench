@@ -222,9 +222,14 @@ const moduleFailure = output.split('Traceback (most recent call last):').some(tr
   if (!modules.length || modules[0] !== frames.at(-1)) return false;
   return !/^AssertionError(?::|\\s*$)/m.test(trace);
 });
-// A Python TypeError inside a called function is not a Node loader error.
-// Direct module failures are still rejected above.
-const exceptions = output.replace(/(^Traceback \\(most recent call last\\):\\n(?:[ \\t][^\\n]*\\n)+)TypeError:/gm, '$1');
+// A Python TypeError inside a called function or a Node TAP testCodeFailure
+// TypeError is not a module-load error. Direct module failures and loader
+// ERR_* codes are still rejected.
+const exceptions = output
+  .replace(/(^Traceback \\(most recent call last\\):\\n(?:[ \\t][^\\n]*\\n)+)TypeError:/gm, '$1')
+  .replace(/^([ \\t]+)---\\n[\\s\\S]*?^\\1\\.\\.\\.[ \\t]*$/gm, block =>
+    /^[ \\t]+failureType: ['"]?testCodeFailure['"]?\\s*$/m.test(block) && !/^[ \\t]+exitCode:/m.test(block)
+      ? block.replace(/^[ \\t]+name: ['"]?TypeError['"]?\\s*$/gm, '') : block);
 // Match exception diagnostics, not names in source excerpts or expected exceptions.
 const goDiagnostic = /^(?:(?:FAIL\\s+.*\\[(?:build|setup) failed\\]|(?:build|setup) failed)\\s*$|panic: test timed out after )/im;
 const goFailure = output.split('\\n').some(line => {

@@ -4,7 +4,7 @@ import { runCodexTurn } from './codex-runner.js';
 import { recordTurn } from './turn-output.js';
 import { harnessSupportsModel, defaultHarness } from './harness-contract.js';
 import { HarnessEvents, sessionId } from './harness-events.js';
-import type { HarnessDefinition } from './harness-registry.js';
+import type { ExternalHarnessDefinition } from './harness-registry.js';
 import { verifyBinary } from './harness-runtime.js';
 import { runOfflineAgent } from './harness-seatbelt.js';
 import { runDockerTurn } from './docker.js';
@@ -82,7 +82,7 @@ interface AgentHarness {
 }
 export const codexHarness: AgentHarness = { id: defaultHarness, runTurn: runCodexTurn };
 
-export function externalHarness(record: HarnessDefinition, model: HarnessModel, context: {
+export function externalHarness(record: ExternalHarnessDefinition, model: HarnessModel, context: {
   dir: string; armId: string; docker: boolean; runtimeDigest?: string; params?: ModelParameters;
 }): AgentHarness {
   requireValid(harnessSupportsModel(record, model), 'The model is incompatible with this harness.');

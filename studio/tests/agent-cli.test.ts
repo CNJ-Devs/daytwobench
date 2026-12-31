@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agentCommand, runAgentCli } from '../src/agent-cli.js';
-import { HarnessStore } from '../src/core/harness-registry.js';
+import { HarnessStore, isExternalHarness } from '../src/core/harness-registry.js';
 import { LaunchRequestSchema } from '../src/core/types.js';
 import { prepareWorkflowDraft, pinWorkflow } from '../src/adapters/declarative.js';
 import { workflowExample } from '../src/core/workflow-example.js';
@@ -642,7 +642,8 @@ describe('agent harness control plane', () => {
     const emptyWrite = await fetch(origin + '/api/harnesses/' + template.id, { method: 'DELETE', headers: { 'Content-Length': '0' } });
     expect(emptyWrite.status).toBe(415);
     expect(await send('harness-register', template)).toEqual({ registered: true, id: template.id, pin: checked.digest });
-    expect(new HarnessStore(root).get(template.id).providerEnv?.apiKey).toBe('OPENAI_API_KEY');
+    const registered = new HarnessStore(root).get(template.id);
+    expect(isExternalHarness(registered) && registered.providerEnv?.apiKey).toBe('OPENAI_API_KEY');
     await expect(send('harness-register', template)).rejects.toThrow(/already exists/);
     const list = await call(['harnesses']);
     expect(list.map((h: any) => h.id)).toEqual(['codex-cli', 'claude-code', 'opencode', template.id]);
