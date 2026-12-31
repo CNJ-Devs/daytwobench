@@ -84,10 +84,7 @@
     .actions > [data-slot=button]:has(.lucide-scan-line), .actions > [data-slot=button]:has(.lucide-play) { flex: 1; }
     .actions > button:has([data-slot=badge]) { order: 3; width: 100%; }
     .run-picker { flex: 1 1 280px; }
-    .page-heading .live-actions { gap: 5px; }
-    .live-actions > :is(button, a) { width: 32px; height: 32px; padding-inline: 0; }
-    .live-actions > :is(button, a) > span { display: none; }
-    .live-actions .run-picker > button:not([role=combobox]) { width: 32px; height: 32px; }
+    .page-heading:has(+ .workspace-grid) .run-picker { flex: none; }
     .arm-picker { width: 100%; }
     .recent-row > span:nth-child(3) { display: none; }
     .sequence li { font-size: 12.5px; }
@@ -95,6 +92,7 @@
     .arm-icon svg { height: 15px; width: 15px; }
     .panel-heading { min-height: 51px; gap: 6px; padding-block: 9px; }
     .heading-cluster { gap: 7px; }
+    .run-header .heading-cluster { gap: 5px; }
     .panel-heading h2 { font-size: 14px; }
     .panel-heading [data-slot=button][data-size=sm] { font-size: 12px; padding-inline: 7px; }
     .sequence li { gap: 9px; }
@@ -168,6 +166,6 @@
     .forge-toolbar [data-slot=button] > svg, .chart .heading-cluster > svg { display: none; }
     .forge-toolbar [role=tab] { font-size: 12px; }
     .forge-toolbar [role=tablist] { gap: 2px; }
-    .run-operations button { max-width: 100%; flex-shrink: 1; white-space: normal; height: auto; min-height: 32px; text-align: left; }
+    .run-operations > div:not(.run-picker) button { max-width: 100%; flex-shrink: 1; white-space: normal; height: auto; min-height: 32px; text-align: left; }
   }
 }

@@ -351,7 +351,9 @@ test('a real HTTP reply resumes a suspended arm, merges PRs and renders six repo
   await expect(page.locator('.live-count')).toHaveAttribute('data-count', '1');
   await expect(page.locator('.live-count > span')).toHaveAttribute('data-count', '1');
   await expect(page.locator('#run-activity')).toContainText('1');
+  await button(page, catalog.en.runNotifications).click();
   await expect(button(page, catalog.en.liveNotify)).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
   await button(page, catalog.en.stopWorkflow.replace('{name}', (await state()).arms['agent-default'].displayName)).click();
   await expect(page.getByRole('alertdialog')).toContainText(catalog.en.stopOnly);
   await audit(page);

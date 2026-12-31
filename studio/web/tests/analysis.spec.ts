@@ -207,7 +207,7 @@ test('an accepted suite retries only the failed detail read', async ({ page }) =
   await expect(start).toHaveCount(0);
   await expect(button(page, t.suitePreview)).toBeDisabled();
   await button(page, t.viewLive).click();
-  await expect(page.getByRole('heading', { name: t.overview })).toBeVisible();
+  await expect(page.locator('.run-header h1')).toBeVisible();
   expect(new URL(page.url()).searchParams.get('run')).toBe(ids[0]);
   expect(submitted).toBe(1);
 });
@@ -863,7 +863,7 @@ test('ignores inherited Live arm names', async ({ page }) => {
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto(base + '/?tab=live&run=' + ids[0] + '&arm=constructor&task=task-01');
-  await expect(page.getByRole('heading', { name: t.overview })).toBeVisible();
+  await expect(page.locator('.run-header h1')).toBeVisible();
   await expect(page.locator('.selection-banner')).toContainText('task-01');
   expect(errors).toEqual([]);
 });
@@ -1368,7 +1368,7 @@ for (const tab of ['live', 'evidence', 'forge']) test('pins the implicit run acr
   if (tab === 'evidence') await button(page, t.runDetails).click();
   const field = tab === 'live' ? page.locator('#reply-pin') : page.getByLabel(t.runName, { exact: true });
   if (tab !== 'forge') await field.fill('Work in progress');
-  else await expect(page.locator('.item-header').first()).toBeVisible();
+  else await expect(page.locator('.workspace-card').first()).toBeVisible();
   newest = ids[1];
   const response = page.waitForResponse(base + '/api/runs');
   await refreshCatalog(page);

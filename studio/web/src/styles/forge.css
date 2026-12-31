@@ -85,3 +85,29 @@
   .source-link { color: var(--working); font-size: 14px; flex-wrap: nowrap; text-align: left; overflow-wrap: anywhere; }
   .source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
+
+@layer pages {
+  .workspace-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--gutter); }
+  .workspace-card { text-align: start; padding: var(--pad); display: flex; flex-direction: column;
+    gap: 8px; font-size: 13px; color: var(--secondary); min-height: 220px; overflow-wrap: anywhere; }
+  .workspace-card:hover { border-color: var(--working); background: var(--tint); }
+  .workspace-card strong { color: var(--foreground); font-size: 15px; }
+  .workspace-card > strong { margin-top: 8px; font-size: 18px; }
+  .workspace-card .row { width: 100%; flex-wrap: wrap; gap: 8px; }
+  .workspace-card .row strong { margin-right: auto; }
+  .workspace-counts { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border);
+    display: grid; gap: 6px; width: 100%; font-variant-numeric: tabular-nums; }
+  .workspace-counts > span { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .workspace-counts > span:nth-child(even) { color: var(--foreground); }
+  .workspace-counts svg { width: 15px; height: 15px; }
+  .workspace-header { padding-block: 15px; }
+  .workspace-header .detail-top { position: relative; padding-left: var(--pad); }
+  .workspace-header .detail-top:not(:has(.half-capsule-return)) { padding-right: var(--pad); }
+  .workspace-header .detail-top [data-slot=badge] { max-width: 42%; }
+  .workspace-header .half-capsule-return { max-width: 95%; overflow: hidden; }
+  .workspace-header .repo-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    margin-top: 9px; padding-inline: var(--pad); font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
+  .repo-meta code svg { display: inline; }
+  .repo-meta .run-picker { margin-left: auto; }
+  .repo-meta .arm-picker { min-width: 0; }
+}

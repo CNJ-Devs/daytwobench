@@ -54,7 +54,7 @@ test('navigating from Live to Forge during manual grading keeps the grade reques
     if (req.url().endsWith(`/api/runs/${id}/grade`)) abortedEvent = true;
   });
 
-  await page.locator('.matrix').getByRole('link', { name: 'Forge' }).click();
+  await page.locator('.matrix > .panel-heading').getByRole('link', { name: 'Forge' }).click();
   await expect(page).toHaveURL(new RegExp('[?&]tab=forge(?:&|$)'));
   expect(await page.evaluate(() => (window as any).__d2bSameDocument)).toBe(true);
 

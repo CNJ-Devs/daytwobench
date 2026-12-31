@@ -505,3 +505,58 @@ test('renders an unavailable document count for an arm without a merge', async (
   await expect(row.locator('code')).toHaveText('—');
   await expect(row.locator('[data-segment]')).toHaveCount(0);
 });
+
+test('Forge grid, workspace navigation and source-aware return', async ({ page }) => {
+  await page.goto('/?tab=forge');
+  const card = page.locator('.workspace-card').first();
+  await expect(card.locator('.workspace-counts')).toContainText('Open');
+  await audit(page);
+  await card.click();
+  await expect(page.locator('.workspace-header')).toBeVisible();
+  await expect(page.locator('.half-capsule-return')).toHaveCount(0);
+  await button(page, 'Back to Forge').click();
+  await expect(card).toBeVisible();
+  await page.goto(url('live'));
+  const workspace = page.locator('.arm-metrics a').first();
+  const arm = new URL((await workspace.getAttribute('href'))!, page.url()).searchParams.get('arm')!;
+  await workspace.click();
+  await expect(page).toHaveURL(/from=run/);
+  await page.locator('.board-entry').last().click();
+  await button(page, /Unified diff/).click();
+  await page.locator('.half-capsule-return').click();
+  await expect(page).toHaveURL(url('live', arm));
+  await button(page, 'Back to launcher').click();
+  await expect(page.locator('.workflow-panel')).toBeVisible();
+});
+
+test('Forge grid keeps the run picker compact on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?tab=forge');
+  await expect(page.locator('.workspace-card').first()).toBeVisible();
+  const picker = page.locator('.page-heading .run-picker');
+  await expect(picker).toBeVisible();
+  expect((await picker.boundingBox())!.height).toBeLessThanOrEqual(44);
+  await layout(page);
+});
+
+test('Forge board run switching keeps a matching arm or falls back to the first arm', async ({ page }) => {
+  const source = smoke!;
+  const matching = { ...source, runId: 'matching-run' };
+  const fallback = { ...source, runId: 'fallback-run', arms: { 'agent-default': source.arms['agent-default'] } };
+  await page.route('**/api/runs', route => route.fulfill({ json: { runs: [source, matching, fallback] } }));
+  for (const target of [matching, fallback]) {
+    await page.route('**/api/runs/' + target.runId + '/forge/*', async route => {
+      const arm = route.request().url().split('/').pop();
+      const board = await page.request.get('/api/runs/' + source.runId + '/forge/' + arm);
+      await route.fulfill({ json: { ...await board.json(), runId: target.runId } });
+    });
+  }
+  await page.goto(url('forge', 'fixture-alpha') + '&pr=1&diff=1&view=prs&from=run');
+  for (const [id, arm] of [[matching.runId, 'fixture-alpha'], [fallback.runId, 'agent-default']]) {
+    await combo(page, 'Run').click();
+    await page.getByRole('option').filter({ hasText: id.slice(-6) }).click();
+    await expect(page).toHaveURL('/?tab=forge&run=' + id + '&arm=' + arm);
+    await expect(page.locator('.workspace-header')).toBeVisible();
+    await expect(page.locator('.forge-toolbar')).toBeVisible();
+  }
+});

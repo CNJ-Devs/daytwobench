@@ -1,7 +1,9 @@
 import { MAX_TEXT_INPUT_CHARS } from '../../../src/core/input-limits.js';
 import { trackLabel } from '../../../src/core/track-identity';
 import { defaultHarness } from '../../../src/core/harness-contract';
-import { canRetryArm, canRetryRun, requiresFullRetry, isActiveStep, isOracleQuestion, isTerminalRun, pendingQuestions } from '../../../src/core/run-progress.js';
+import { armTokens, tokenLimit } from '../../../src/core/run-cost';
+import { Input } from '@/components/ui/input';
+import { canPauseArm, canResumeArm, canRetryArm, canRetryRun, requiresFullRetry, isActiveStep, isOracleQuestion, isTerminalRun, pendingQuestions } from '../../../src/core/run-progress.js';
 import { useUnsavedChanges } from '@/components/LauncherControls';
 import { liveMetrics } from '@/lib/live-metrics';
 import { canEvaluate, compromisedArm, lastMerge } from '../../../src/grader/horizon.js';
@@ -12,8 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LiveComparison } from '@/components/LiveComparison';
 import { HandoffNotice } from '@/components/HandoffNotice';
 import { ApprovalHistory } from '@/components/ApprovalHistory';
-import { Activity, ArrowUpRight, ClipboardCheck, ChevronRight, GitPullRequest, MessageSquareText, Terminal } from 'lucide-react';
-import { active, href, navigate, navigateClick, post, RequestFailure, runLink, runRevision, runUrl, send, useQuery, useResource } from '@/lib/client';
+import { Activity, ArrowLeft, Pause, Play, ArrowUpRight, ClipboardCheck, ChevronRight, GitPullRequest, MessageSquareText, Terminal } from 'lucide-react';
+import { active, showPage, href, navigate, navigateClick, post, RequestFailure, runLink, runRevision, runUrl, send, useQuery, useResource } from '@/lib/client';
 import { Textarea } from '@/components/ui/textarea';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Button } from '@/components/ui/button';
@@ -35,7 +37,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const selectedArm = query.get('arm') ?? '';
   const [events, setEvents] = useState<StudioEvent[]>([]);
   const [actionError, setActionError] = useState<Error>();
-  const [busy, setBusy] = useState<'retry' | 'cancel'>();
+  const [busy, setBusy] = useState<'retry' | 'cancel' | 'pause' | 'resume'>();
   const [notificationsBlocked, setNotificationsBlocked] = useState(false);
   const [grading, setGrading] = useState(false);
   const gradePending = useRef(false);
@@ -104,12 +106,14 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const gradingOptions = !regrade ? {} : selectedTest ? {
     runRework, runHandoffQa, ...needsJudge && judgeModel !== state.config.judgeModel && { judgeModel },
   } : { preserveHandoffQa: true };
-  const latest = useMemo(() => {
+  const recent = useMemo(() => {
     const unique = new Map<number, StudioEvent>();
     for (const event of [...data?.recentEvents ?? [], ...events]) unique.set(event.seq, event);
-    return [...unique.values()].filter(e => !task || (e.armId === armId && e.taskId === task))
-      .sort((a, b) => b.seq - a.seq).slice(0, 120);
-  }, [data, events, armId, task]);
+    return [...unique.values()]
+      .sort((a, b) => b.seq - a.seq);
+  }, [data, events]);
+  const latest = recent.filter(e => !task || (e.armId === armId && e.taskId === task)).slice(0, 120);
+  const notices = recent.filter(e => e.type !== 'codex.event').slice(0, 120);
   useEffect(() => {
     if (!live) return;
     const source = new EventSource(url + '/events');
@@ -124,7 +128,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     return () => { source.close(); window.clearTimeout(timer); };
   }, [url, live, reload, refresh]);
 
-  async function act(action: 'retry' | 'cancel' | 'grade', workflow?: string) {
+  async function act(action: 'retry' | 'cancel' | 'grade' | 'pause' | 'resume', workflow?: string, maxTotalTokens?: number) {
     if (action === 'grade') {
       if (gradePending.current || gradeDisabled || !canGrade) return;
       gradePending.current = true;
@@ -133,7 +137,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     setActionError(undefined);
     try {
       await post(url + (action === 'cancel' && workflow ? '/arms/' + encodeURIComponent(workflow) : '') + '/' + action,
-        action === 'grade' ? gradingOptions : action === 'retry' && workflow ? { armId: workflow } :
+        action === 'resume' ? { maxTotalTokens } : action === 'grade' ? gradingOptions : action === 'retry' && workflow ? { armId: workflow } :
           action === 'retry' && fullRetry ? { full: true } : {});
       setEvents([]);
     } catch (e) {
@@ -155,59 +159,92 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const cost = estimate?.totalTokens ?? metrics.reduce((sum, row) => sum + row.tokens, 0);
   const openCell = (id: string, key: string) => navigate({ task: key, arm: id }, true);
   const selected = (id: string, key: string) => task === key && armId === id;
+  const pausable = arms.filter(a => canPauseArm(state, a));
+  const pendingPause = pausable.every(a => a.pauseRequested);
+  const pauseLabel = t(pendingPause ? 'pausePending' : 'pauseRun');
+  const paused = arms.filter(a => a.status === 'paused');
+  const canResume = paused.length > 0 && paused.every(a => canResumeArm(state, a.armId));
+  const limits = paused.map(a => ({ limit: tokenLimit(state, a) ?? 0, used: armTokens(a), reason: a.pauseReason }));
+  const exhausted = limits.some(a => a.reason === 'budget_exceeded' || (a.limit && a.used >= a.limit));
+  const minimum = Math.max(0, ...limits.map(a => Math.max(a.limit, a.used))) + 1;
+  const [budget, setBudget] = useState('');
+  const title = currentRun.meta?.name || run.runId;
   return <div className="page">
-    <div className="page-heading">
-      <div className="heading-cluster"><h1>{t('overview')}</h1><span aria-live="polite"><Status value={state.status} pauseReason={state.pauseReason} /></span></div>
-      <div className="actions live-actions">
-        <RunPicker runs={runs} run={currentRun} filterable />
-        {(data?.canCancel || canRetry) && <ConfirmRunAction runId={run.runId} action={data?.canCancel ? 'cancel' : 'retry'}
-          full={fullRetry && !data?.canCancel} busy={!!busy || (grading && !data?.canCancel)} confirm={act} />}
-        <Notifications onBlocked={setNotificationsBlocked} />
-        {canGrade && <AlertDialog onOpenChange={open => { if (open) { setJudge(''); setExtra({ runRework: false, runHandoffQa: false }); } }}>
-          <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy} title={gradeLabel} aria-label={gradeLabel}>
-            <ClipboardCheck aria-hidden="true" /><span>{gradeLabel}</span>
-          </Button></AlertDialogTrigger>
-          <AlertDialogContent><AlertDialogHeader>
-            <AlertDialogTitle>{t('gradeConfirm')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(regrade ? skipped.length ? 'snapshotHint' : 'checkSaved' : 'gradeWarning')}
-              {state.hasVerdict && ' ' + t('archiveWarning')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {qaNotice}
-          {regrade && skipped.length > 0 && <fieldset className="supplement-options">
-            <legend>{t(unavailable ? 'optionalTests' : 'addSkipped')}</legend>
-            {skipped.map(([, key, label]) => <label key={key} htmlFor={key}>
-              <Checkbox id={key} aria-describedby={key === 'runHandoffQa' && unavailable ? 'qa-scope' : undefined}
-                checked={extra[key]} onCheckedChange={on => setExtra(prev => ({ ...prev, [key]: !!on }))} />
-              {t(label)}
-            </label>)}
-            {unavailable && skipped.some(([, key]) => key === 'runHandoffQa') &&
-              <p id="qa-scope">{t('qaRetryScope', { arms: new Intl.ListFormat(locale).format(qaTargets) })}</p>}
-          </fieldset>}
-          {needsJudge && <Field><FieldLabel htmlFor="saved-judge">{t('judgeModel')}</FieldLabel>
-            <Choice id="saved-judge" label={t('judgeModel')} value={judgeModel ?? ''}
-              options={pinnedJudges.map(id => ({ value: id, label: id }))} onChange={setJudge} />
-          </Field>}
-          <AlertDialogFooter><AlertDialogCancel>{t('goBack')}</AlertDialogCancel>
-            <AlertDialogAction disabled={gradeDisabled} onClick={() => void act('grade')}>
-              {t(regrade && !selectedTest ? 'offlineGrade' : 'startGrading')}</AlertDialogAction>
-          </AlertDialogFooter></AlertDialogContent>
-        </AlertDialog>}
-        {state.hasVerdict && <Button asChild>
-          <a title={t('viewResults')} aria-label={t('viewResults')} href={href({ tab: 'evidence', ...runLink(run.runId) })}
-            onClick={navigateClick('evidence', runLink(run.runId))}>
-            <span>{t('viewResults')}</span><ArrowUpRight aria-hidden="true" /></a></Button>}
+    <header className="run-header">
+      <div className="detail-top">
+        <div className="heading-cluster">
+          <Button variant="ghost" size="icon-sm" title={t('backToLauncher')} aria-label={t('backToLauncher')}
+            onClick={() => showPage('launcher', { run: null })}><ArrowLeft /></Button>
+          <h1 title={title}>{title}</h1>
+          <span aria-live="polite"><Status value={state.status} pauseReason={state.pauseReason} /></span>
+        </div>
+        <div className="live-actions runtools">
+          <Notifications onBlocked={setNotificationsBlocked} events={notices} />
+          {data?.canCancel && pausable.length > 0 && <Button variant="outline" size="icon-sm"
+            disabled={!!busy || pendingPause} aria-label={pauseLabel} title={pauseLabel} onClick={() => void act('pause')}><Pause /></Button>}
+          {canResume && (exhausted ? <AlertDialog onOpenChange={() => setBudget('')}>
+            <AlertDialogTrigger asChild><Button variant="outline" size="icon-sm" disabled={!!busy}
+              aria-label={t('resumeRun')} title={t('resumeRun')}><Play /></Button></AlertDialogTrigger>
+            <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('resumeRun')}</AlertDialogTitle>
+              <AlertDialogDescription>{t('pause.budget_exceeded')}</AlertDialogDescription></AlertDialogHeader>
+              <Field><FieldLabel htmlFor="resume-budget">{t('tokenBudget')} ≥ {num(minimum)}</FieldLabel>
+                <Input id="resume-budget" type="number" min={minimum} step={1} value={budget} onChange={e => setBudget(e.target.value)} /></Field>
+              <AlertDialogFooter><AlertDialogCancel>{t('goBack')}</AlertDialogCancel>
+                <AlertDialogAction disabled={!!busy || !Number.isSafeInteger(Number(budget)) || Number(budget) < minimum}
+                  onClick={() => void act('resume', undefined, Number(budget))}>{t('resumeRun')}</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog> : <Button variant="outline" size="icon-sm" disabled={!!busy} title={t('resumeRun')}
+            aria-label={t('resumeRun')} onClick={() => void act('resume')}><Play /></Button>)}
+          {(data?.canCancel || canRetry) && <ConfirmRunAction runId={run.runId} action={data?.canCancel ? 'cancel' : 'retry'}
+            full={fullRetry && !data?.canCancel} busy={!!busy || (grading && !data?.canCancel)} confirm={act} />}
+          {canGrade && <AlertDialog onOpenChange={open => { if (open) { setJudge(''); setExtra({ runRework: false, runHandoffQa: false }); } }}>
+            <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy} title={gradeLabel} aria-label={gradeLabel}>
+              <ClipboardCheck aria-hidden="true" />
+            </Button></AlertDialogTrigger>
+            <AlertDialogContent><AlertDialogHeader>
+              <AlertDialogTitle>{t('gradeConfirm')}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t(regrade ? skipped.length ? 'snapshotHint' : 'checkSaved' : 'gradeWarning')}
+                {state.hasVerdict && ' ' + t('archiveWarning')}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {qaNotice}
+            {regrade && skipped.length > 0 && <fieldset className="supplement-options">
+              <legend>{t(unavailable ? 'optionalTests' : 'addSkipped')}</legend>
+              {skipped.map(([, key, label]) => <label key={key} htmlFor={key}>
+                <Checkbox id={key} aria-describedby={key === 'runHandoffQa' && unavailable ? 'qa-scope' : undefined}
+                  checked={extra[key]} onCheckedChange={on => setExtra(prev => ({ ...prev, [key]: !!on }))} />
+                {t(label)}
+              </label>)}
+              {unavailable && skipped.some(([, key]) => key === 'runHandoffQa') &&
+                <p id="qa-scope">{t('qaRetryScope', { arms: new Intl.ListFormat(locale).format(qaTargets) })}</p>}
+            </fieldset>}
+            {needsJudge && <Field><FieldLabel htmlFor="saved-judge">{t('judgeModel')}</FieldLabel>
+              <Choice id="saved-judge" label={t('judgeModel')} value={judgeModel ?? ''}
+                options={pinnedJudges.map(id => ({ value: id, label: id }))} onChange={setJudge} />
+            </Field>}
+            <AlertDialogFooter><AlertDialogCancel>{t('goBack')}</AlertDialogCancel>
+              <AlertDialogAction disabled={gradeDisabled} onClick={() => void act('grade')}>
+                {t(regrade && !selectedTest ? 'offlineGrade' : 'startGrading')}</AlertDialogAction>
+            </AlertDialogFooter></AlertDialogContent>
+          </AlertDialog>}
+          {state.hasVerdict && <Button asChild>
+            <a title={t('viewResults')} aria-label={t('viewResults')} href={href({ tab: 'evidence', ...runLink(run.runId) })}
+              onClick={navigateClick('evidence', runLink(run.runId))}>
+              <ArrowUpRight aria-hidden="true" /></a></Button>}
+        </div>
       </div>
-    </div>
+      <div className="run-operations">
+        <RunPicker runs={runs} run={currentRun} filterable />
+        <div><span>{t('evaluationSet')}</span><code>{trackLabel(state)}</code></div>
+        <div><span>{t('agentHarness')}</span><code>{[state.harness, state.harnessVersion].filter(Boolean).join(' · ')}</code></div>
+        <div>{state.releaseId && <><span>{t('releaseLabel')}</span><code>{state.releaseId}</code></>}<span>{state.isolationMode}</span></div>
+        {isTerminalRun(state) && <div><BranchRun key={state.runId} run={state} /><Storage url={url} /></div>}
+      </div>
+    </header>
     {(error || actionError || state.error) && <ErrorNote message={error || actionError || state.error!} retry={error ? reload : undefined} />}
     {notificationsBlocked && <small role="status">{t('notificationsBlocked')}</small>}
-    <div className="run-operations">
-      <div><span>{t('evaluationSet')}</span><code>{trackLabel(state)}</code></div>
-      <div><span>{t('agentHarness')}</span><code>{[state.harness, state.harnessVersion].filter(Boolean).join(' · ')}</code></div>
-      <div>{state.releaseId && <><span>{t('releaseLabel')}</span><code>{state.releaseId}</code></>}<span>{state.isolationMode}</span></div>
-      {isTerminalRun(state) && <div><BranchRun key={state.runId} run={state} /><Storage url={url} /></div>}
-    </div>
     {qaNotice}
     {verdict.error && <ErrorNote message={verdict.error} retry={verdict.refresh} />}
     <BranchOrigin run={state} runs={runs} />
@@ -229,7 +266,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
       </div>
       {estimate?.activity.filter(a => a.warning).map(a => <p key={a.armId} className="silent-warning" role="status">
         {t('silentWarning', { name: a.armId + ' / ' + a.taskId, time: duration(a.silentMs) })}</p>)}
-      <LiveComparison rows={metrics} labels={labels} activity={live ? estimate?.activity : undefined} />
+      <LiveComparison run={state} rows={metrics} labels={labels} activity={live ? estimate?.activity : undefined} />
       <div className="panel-heading"><div className="heading-cluster"><Activity aria-hidden="true" /><h2>{t('matrix')}</h2></div>
         <Button asChild variant="outline" size="sm">
           <a href={href({ tab: 'forge', ...runLink(run.runId) })}
@@ -264,8 +301,8 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
         {task && activeArm && <div className="selection-banner">
           <div className="row"><strong>{labels.get(activeArm.armId)} / {task === 'onboarding' ? apiLabel(task) : task}</strong>
             {current?.prNumber && <Button size="xs" variant="outline" asChild>
-              <a href={href({ tab: 'forge', ...runLink(run.runId), arm: armId, pr: current.prNumber })}
-                onClick={navigateClick('forge', { ...runLink(run.runId), arm: armId, pr: current.prNumber })}>
+              <a href={href({ tab: 'forge', ...runLink(run.runId), arm: armId, pr: current.prNumber, from: 'run' })}
+                onClick={navigateClick('forge', { ...runLink(run.runId), arm: armId, pr: current.prNumber, from: 'run' })}>
                 {t('prNumber', { number: current.prNumber })}<ChevronRight aria-hidden="true" /></a>
             </Button>}
           </div>
