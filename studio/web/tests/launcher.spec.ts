@@ -1123,7 +1123,7 @@ test('offers agent-first harness authoring, JSON import and removal without chan
   await close(page);
   const all = await (await page.request.get(base + '/api/harnesses')).json();
   expect(all.harnesses.map((h: { id: string }) => h.id)).toEqual(['codex-cli', 'claude-code', 'opencode']);
-  await expect(page.getByRole('tablist', { name: t.workspace }).getByRole('tab')).toHaveCount(4);
+  await expect(page.getByRole('tablist', { name: t.workspace }).getByRole('tab')).toHaveCount(3);
   const snapshot = await (await page.request.get(base + '/api/runs/' + id)).json();
   expect(snapshot.state.runId).toBe(id);
   expect(snapshot.state.harness).toBe('codex-cli');

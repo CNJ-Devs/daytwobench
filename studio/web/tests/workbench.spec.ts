@@ -117,7 +117,7 @@ for (const mode of ['light', 'dark']) {
     await page.keyboard.press('Escape');
     await tab(page, 'Launcher').focus();
     await page.keyboard.press('ArrowRight');
-    await expect(tab(page, 'Live Mission')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab(page, 'Forge')).toHaveAttribute('aria-selected', 'true');
   });
 
   test(`${mode} · real run, PR, checks, issue timeline, anchors and reports`, async ({ page }) => {
@@ -133,7 +133,7 @@ for (const mode of ['light', 'dark']) {
     await button(page, 'Show all').click();
     await page.locator('summary').first().click();
     await expect(page.locator('.event-row[open] pre')).toBeVisible();
-    await tab(page, 'Forge Board').click();
+    await tab(page, 'Forge').click();
     await expect(page.locator('.board-entry')).toHaveCount(3);
     await expect(page.locator('.item-detail .markdown')).toBeVisible();
     await shot(page, 'forge-' + mode);
@@ -179,7 +179,7 @@ for (const mode of ['light', 'dark']) {
     await button(page, /\d+ commits/).click();
     await expect(page.getByRole('dialog')).toContainText('Refs: #1');
     await page.keyboard.press('Escape');
-    await tab(page, 'Evidence Lab').click();
+    await tab(page, 'Reports').click();
     await expect(page.locator('.results').last()).toContainText('Verified closures');
     await shot(page, 'evidence-' + mode);
     await audit(page);
@@ -322,8 +322,10 @@ test('source-only installation keeps the control available and handles an empty 
   await expect(page.getByRole('checkbox', { name: 'Agent Default' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Fixture Alpha' })).toBeDisabled();
   await expect(page.getByRole('slider', { name: 'Max concurrent sessions' })).toHaveAttribute('aria-valuenow', '1');
-  for (const name of ['Live Mission', 'Forge Board', 'Evidence Lab']) {
-    await tab(page, name).click();
+  for (const name of ['Launcher', 'Forge', 'Reports']) {
+    if (name === 'Launcher') await page.goto('/?tab=live');
+    else await tab(page, name).click();
+    await expect(tab(page, name)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('No runs yet', { exact: true })).toBeVisible();
     await expect(page.locator('h1:visible')).toHaveCount(1);
     await expect(combo(page, 'Run')).toHaveCount(0);
@@ -357,16 +359,19 @@ for (const width of [320, 390, 768, 1024]) {
     await page.goto(smoke ? url('launcher') : '/');
     await expect(page.locator('.arm-table')).toBeVisible();
     for (const [label, key, target] of [
-      ['Launcher', 'launcher', '.arm-table'], ['Live Mission', 'live', '.event-stream'],
-      ['Forge Board', 'forge', '.item-detail .markdown'], ['Evidence Lab', 'evidence', '.audit'],
+      ['Launcher', 'launcher', '.arm-table'], ['Launcher', 'live', '.event-stream'],
+      ['Forge', 'forge', '.item-detail .markdown'], ['Reports', 'evidence', '.audit'],
     ]) {
       if (!smoke && key !== 'launcher') continue;
-      await tab(page, label).click();
+      if (key === 'live') await page.goto(url('live'));
+      else await tab(page, label).click();
+      await expect(tab(page, label)).toHaveAttribute('aria-selected', 'true');
       await expect(page.locator(target)).toBeVisible();
       await expect(page.locator('h1:visible')).toHaveCount(1);
       await shot(page, key + '-' + width);
       // The tab keeps the pointer hit area. Measure the visible keyboard
       // indicator against the label after switching input methods in place.
+      if (width === 390) await audit(page);
       await tab(page, label).press('Enter');
       const clearance = await tab(page, label).evaluate(el => {
         const style = getComputedStyle(el);
@@ -376,7 +381,7 @@ for (const width of [320, 390, 768, 1024]) {
           parseFloat(style.paddingRight) - parseFloat(ring.right)) + parseFloat(ring.outlineOffset);
       });
       expect(clearance, 'Keep the focus ring clear of the tab label').toBeGreaterThanOrEqual(2);
-      if (width === 390) await audit(page);
+      if (key === 'live') await expect(page.locator('.arm-table')).toBeVisible();
     }
   });
 }

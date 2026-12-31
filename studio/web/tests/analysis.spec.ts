@@ -1402,7 +1402,7 @@ for (const kind of ['suite', 'branch']) test('replays the exact unconfirmed ' + 
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  if (!suite) await page.getByRole('tab', { name: t.evidence, exact: true }).click();
+  if (!suite) await page.getByRole('tab', { name: t.navReports, exact: true }).click();
   await open();
   await launch();
   await expect.poll(() => sent.length).toBe(2);

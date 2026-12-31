@@ -8,6 +8,32 @@ export { isLiveRun as active } from '../../../src/core/run-progress.js';
 export type Page = 'launcher' | 'live' | 'forge' | 'evidence';
 type Query = Record<string, string | number | null | undefined>;
 
+export const clearNavSource = { from: null };
+
+export function hasRunReturnSource(params: URLSearchParams) {
+  return params.get('tab') === 'forge' && params.get('from') === 'run' && !!params.get('run');
+}
+
+function forgeSource(run: string, arm?: string) {
+  return { run, arm, from: 'run' };
+}
+
+export function forgeFromRunHref(runId: string, armId?: string) {
+  return queryHref('', { tab: 'forge', ...forgeSource(runId, armId) });
+}
+
+export function returnToRunHref(run: string) {
+  return queryHref('', { tab: 'live', run });
+}
+
+export function openForgeFromRun(runId: string, armId?: string) {
+  showPage('forge', forgeSource(runId, armId));
+}
+
+export function returnToSourceRun(run: string) {
+  showPage('live', { run });
+}
+
 export const clearReportView = { arms: null, metrics: null, baseline: null };
 export const clearMatrix = Object.fromEntries(matrixKeys.map(key => [key, null]));
 export const clearEvidence = { ...clearMatrix, ...clearReportView, report: null, lang: null, runs: null, pick: null, evidence: null, against: null };
@@ -16,7 +42,11 @@ const currentQuery = () => location.search === '?tab=evidence' && location.hash.
   ? location.hash.slice(6) : location.search;
 
 export function href(changes: Query) {
-  const params = new URLSearchParams(currentQuery());
+  return queryHref(currentQuery(), changes);
+}
+
+function queryHref(search: string, changes: Query) {
+  const params = new URLSearchParams(search);
   const target = changes.tab && changes.tab !== 'evidence' ? { ...clearEvidence, ...changes } : changes;
   for (const [k, v] of Object.entries(target)) {
     if (v === undefined || v === null || v === '') params.delete(k);
@@ -34,7 +64,7 @@ export function navigate(changes: Query, replace = false) {
 }
 
 export function showPage(page: Page, changes: Query = {}) {
-  navigate({ tab: page, ...changes });
+  navigate({ tab: page, ...clearNavSource, ...changes });
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
