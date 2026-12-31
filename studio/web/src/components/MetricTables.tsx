@@ -9,7 +9,9 @@ import type { ArmVerdict } from '@/types';
 import { displayDelta, displayEntries, summarizeView, summaryDescriptor,
   type ResolvedView, type ViewIndex, type ViewSummary } from '../../../src/grader/view-model';
 
-type Observations = Pick<ArmVerdict, 'armId' | 'displayName' | 'metrics'> & Partial<Pick<ViewSummary, 'deltas' | 'observations'>>;
+type Observations = Pick<ArmVerdict, 'armId' | 'displayName' | 'metrics'> & Partial<Pick<ViewSummary, 'deltas' | 'observations'>> & {
+  qaUnavailable?: ArmVerdict['handoffQa']['unavailable'];
+};
 type Comparison = { arms: Observations[]; entries: MetricDescriptor[]; baseline?: string; expanded?: boolean };
 
 export function useMetricText(entries: MetricDescriptor[] = []) {
@@ -40,6 +42,7 @@ function MetricName({ entry, label }: { entry: MetricDescriptor; label: string }
 function Observation({ arm, entry }: { arm: Observations; entry: MetricDescriptor }) {
   const { t, locale } = useI18n();
   const { value } = useMetricText();
+  if (entry.id === 'handoffQaRate' && arm.qaUnavailable) return t(`qa.${arm.qaUnavailable}`);
   const delta = arm.deltas?.[entry.id];
   const change = displayDelta(entry, delta, locale, t('viewPoints'));
   return <>{value(entry, arm.metrics?.[entry.id])}
@@ -109,14 +112,16 @@ function WorkflowChecks({ arms, entries }: Comparison) {
   </section> : null;
 }
 
-export function SelectedMetrics({ index, view, pooled = false, blindOrder, expanded = true }: {
+export function SelectedMetrics({ index, view, pooled = false, blindOrder, expanded = true, qaFailures }: {
+  qaFailures?: Map<string, ArmVerdict['handoffQa']['unavailable']>;
   index: ViewIndex; view: ResolvedView; pooled?: boolean; blindOrder?: string[]; expanded?: boolean;
 }) {
   const { t } = useI18n();
   const entries = displayEntries(index, view).map(d => summaryDescriptor(d, pooled));
   const summaries = summarizeView(index, view);
   const arms = blindOrder ? blindOrder.map((id, i) => ({ armId: 'entry-' + i, displayName: t('proofAlias', { n: i + 1 }),
-    metrics: summaries.find(a => a.armId === id)!.metrics })) : summaries;
+    metrics: summaries.find(a => a.armId === id)!.metrics, qaUnavailable: qaFailures?.get(id) })) :
+    qaFailures ? summaries.map(a => ({ ...a, qaUnavailable: qaFailures.get(a.armId) })) : summaries;
   const any = entries.some(m => (!blindOrder || m.tier !== 'adapter_self_check') && arms.some(a => Number.isFinite(a.metrics[m.id])));
   return <>
     <MetricTables entries={entries} arms={arms} baseline={blindOrder ? undefined : view.baseline} expanded={expanded} />

@@ -4,9 +4,11 @@ import { appliedEffort, reportTrust } from '../../../src/core/provenance-model';
 import { trackLabel } from '../../../src/core/track-identity';
 import { useEffect, useMemo, useState } from 'react';
 import { BranchRun, BranchOrigin } from '@/components/BranchRun';
+import { HandoffNotice } from '@/components/HandoffNotice';
 import { ApprovalHistory } from '@/components/ApprovalHistory';
 import { EvidenceMatrix } from '@/components/EvidenceMatrix';
-import { EditRun, matchesRun, RunAnalysis, RunSearch } from '@/components/RunAnalysis';
+import { matchesRun } from '@/lib/runs';
+import { EditRun, RunAnalysis, RunSearch } from '@/components/RunAnalysis';
 import { ProofPanel, TrustBadge } from '@/components/ProofPanel';
 import { downloadView, InvalidView, readSelection, ViewToolbar } from '@/components/ReportView';
 import { showPlot, viewIndex, viewLabels, viewRequest } from '../../../src/grader/view-model';
@@ -130,6 +132,9 @@ function Results({ report, order, setOrder }: { report: VerdictReport; order?: s
     const a = report.arms[id];
     return !blind ? { ...a, displayName: name(id) } : { ...a, armId: 'entry-' + i, displayName: t('proofAlias', { n: i + 1 }), paradigm: '' };
   });
+  const qaFailures = new Map(Object.values(report.arms).flatMap(({ armId, handoffQa }) =>
+    handoffQa.unavailable ? [[armId, handoffQa.unavailable] as const] : []));
+  const qaNotes = new Map(Array.from(qaFailures, ([id, reason]) => [id + ': ' + reason, id + ' · ' + t(`qa.${reason}`)]));
   const effort = appliedEffort(report.harness, report.provenance.config, report.provenance.httpBridge);
   const disabled = disabledMeasurements(report.disabledMetrics);
   const merged = !disabled.has('mergedPrs'), refs = !disabled.has('commitTrailerCompliance');
@@ -169,11 +174,12 @@ function Results({ report, order, setOrder }: { report: VerdictReport; order?: s
         {markdown.loading ? <Loading /> : markdown.data && <div className="report" lang={lang}><ReportBody text={markdown.data} /></div>}
       </div>}
       {(blind || !open) && <SelectedMetrics index={displayIndex} view={comparison}
-        expanded={narrowed} blindOrder={blind ? ordered : undefined} />}
+        expanded={narrowed} qaFailures={qaFailures} blindOrder={blind ? ordered : undefined} />}
       {!blind && <div className="table-footer"><code>{[trackLabel(report), report.model, effort && apiLabel(effort), report.profileId,
         t(report.isolationMode), report.agentTransport].filter(Boolean).join(' · ')}</code><time>{date(report.generatedAt)}</time>
         {(narrowed || view.arms.length < view.totalArms) && <small>{t('viewFootnote')}</small>}</div>}
     </section>
+    <HandoffNotice arms={arms} unavailable={report.optionalChecks.handoffQaUnavailable && !qaFailures.size} />
     {!blind && <ProofPanel report={report} visible={view.arms} blind={false} toggle={toggle} />}
     {!blind && <ApprovalHistory enabled={report.autoApproveEscalations} entries={arms.flatMap(a => a.oracle.exchanges)} />}
     {!narrowed && <>
@@ -192,7 +198,7 @@ function Results({ report, order, setOrder }: { report: VerdictReport; order?: s
         {!blind && report.audit.checks.map(c => <Disclosure key={c.id}
           title={<><code>{String(c.id).padStart(2, '0')}</code> {c.id === 8 ? t('proofForensics') : apiLabel(c.name)}</>} extra={<Status value={c.status} />}>
           <div className="audit-details">
-            {[...c.issues, ...c.notes].map((msg, i) => <p key={i}>{msg}</p>)}
+            {[...c.issues, ...c.notes].map((msg, i) => <p key={i}>{c.id === 6 ? qaNotes.get(msg) ?? msg : msg}</p>)}
             {!c.issues.length && !c.notes.length && <p>{t('noFindings')}</p>}
           </div>
         </Disclosure>)}
@@ -221,7 +227,7 @@ function Results({ report, order, setOrder }: { report: VerdictReport; order?: s
     </section>}
     {(!narrowed || view.metrics.includes('handoffQaRate')) && arms.some(a => a.handoffQa.scores.length > 0) && <section className="panel">
       <Disclosure title={t('blindQA')}>
-        {arms.map(a => <div key={a.armId} className="qa-group"><ArmName arm={a} />
+        {arms.filter(a => a.handoffQa.scores.length).map(a => <div key={a.armId} className="qa-group"><ArmName arm={a} />
           {a.handoffQa.scores.map(q => <div className="qa-result" key={q.id}>
             <div className="row"><strong>{q.question}</strong><Status value={q.passed ? 'passed' : 'failed'} /></div>
             <p>{q.answer}</p><p>{q.rationale}</p>

@@ -1,14 +1,16 @@
 import { MAX_TEXT_INPUT_CHARS } from '../../../src/core/input-limits.js';
 import { trackLabel } from '../../../src/core/track-identity';
 import { defaultHarness } from '../../../src/core/harness-contract';
-import { canRetryArm, canRetryRun, isDeliveredPassed, requiresFullRetry, isActiveStep, isOracleQuestion, pendingQuestions } from '../../../src/core/run-progress.js';
+import { canRetryArm, canRetryRun, requiresFullRetry, isActiveStep, isOracleQuestion, isTerminalRun, pendingQuestions } from '../../../src/core/run-progress.js';
 import { useUnsavedChanges } from '@/components/LauncherControls';
-import { armTokens } from '../../../src/core/run-cost.js';
-import { canEvaluate } from '../../../src/grader/horizon.js';
+import { liveMetrics } from '@/lib/live-metrics';
+import { canEvaluate, compromisedArm, lastMerge } from '../../../src/grader/horizon.js';
 import { BranchRun, BranchOrigin } from '@/components/BranchRun';
 import { ConfirmRunAction, Storage, Notifications } from '@/components/RunOperations';
 import { useI18n } from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LiveComparison } from '@/components/LiveComparison';
+import { HandoffNotice } from '@/components/HandoffNotice';
 import { ApprovalHistory } from '@/components/ApprovalHistory';
 import { Activity, ArrowUpRight, ClipboardCheck, ChevronRight, GitPullRequest, MessageSquareText, Terminal } from 'lucide-react';
 import { active, href, navigate, navigateClick, post, RequestFailure, runLink, runRevision, runUrl, send, useQuery, useResource } from '@/lib/client';
@@ -24,7 +26,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ArmIcon, Choice, Disclosure, ErrorNote, Loading, Placeholder, RunPicker, Sha, Status } from '@/components/shared';
 import { columnLabels } from '../../../src/grader/metric-model.js';
-import type { PendingQuestion, RunDetail, RunState, StudioEvent } from '@/types';
+import type { PendingQuestion, RunDetail, RunState, StudioEvent, VerdictReport } from '@/types';
 
 export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; refresh: () => void }) {
   const { t, apiLabel, duration, tokens, num, clock, locale } = useI18n();
@@ -34,22 +36,25 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const [events, setEvents] = useState<StudioEvent[]>([]);
   const [actionError, setActionError] = useState<Error>();
   const [busy, setBusy] = useState<'retry' | 'cancel'>();
+  const [notificationsBlocked, setNotificationsBlocked] = useState(false);
   const [grading, setGrading] = useState(false);
   const gradePending = useRef(false);
   useUnsavedChanges(grading);
   const [extra, setExtra] = useState({ runRework: false, runHandoffQa: false });
   const url = runUrl(run.runId);
   const { data, error, refresh: reload } = useResource<RunDetail>(url, {
-    revision: runRevision(run), interval: active(run) || grading ? 8000 : 0,
+    revision: runRevision(run), interval: !isTerminalRun(run) || grading ? 8000 : 0,
   });
   const state = data?.state ?? run;
+  const currentRun = useMemo(() => ({ ...state, meta: run.meta }), [state, run.meta]);
   const arms = Object.values(state.arms);
   const labels = columnLabels(arms);
   const armId = Object.hasOwn(state.arms, selectedArm) ? selectedArm : arms[0]?.armId ?? '';
   const activeArm = state.arms[armId];
   const current = activeArm?.tasks.find(item => item.taskId === task);
-  const allTasks = arms.flatMap(a => a.tasks);
-  const passedTasks = arms.reduce((sum, a) => sum + a.tasks.filter(item => isDeliveredPassed(state, a, item)).length, 0);
+  const metrics = useMemo(() => liveMetrics(state, data?.oracleExchanges), [state, data?.oracleExchanges]);
+  const passedTasks = metrics.reduce((sum, row) => sum + row.passed, 0);
+  const totalTasks = metrics.reduce((sum, row) => sum + row.total, 0);
   const questions = pendingQuestions(state);
   const selectedQuestion = questions.findIndex(q => q.arm.armId === armId && q.taskId === task);
   if (selectedQuestion > 0) questions.unshift(...questions.splice(selectedQuestion, 1));
@@ -68,10 +73,18 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   // An interrupted grader must keep its recovery flow even if a previous report exists.
   const interruptedGrade = state.status === 'failed' && complete;
   const regrade = !!state.hasVerdict && eligible && !live && !interruptedGrade;
+  const unavailable = state.optionalChecks.handoffQaUnavailable;
+  // The detail endpoint carries the retry flag. Only the verdict records each failure.
+  const verdict = useResource<VerdictReport>(unavailable && state.hasVerdict && isTerminalRun(state)
+    ? url + '/verdict' : undefined, { revision: state.verdictSha256 });
+  const qaNotice = unavailable && <HandoffNotice unavailable arms={Object.values(verdict.data?.arms ?? {}).map(arm =>
+    ({ ...arm, displayName: labels.get(arm.armId) ?? arm.displayName }))} />;
+  const qaTargets = unavailable ? arms.filter(arm => !compromisedArm(state, arm) && lastMerge(arm))
+    .map(arm => labels.get(arm.armId)!) : [];
   const skipped = ([
     ['rework', 'runRework', 'reworkTest'], ['handoffQa', 'runHandoffQa', 'handoffTest'],
   ] as const).filter(([name]) => !state.integrityFailures?.length && state.optionalChecks[name] === 'skipped' &&
-    (name !== 'handoffQa' || data?.supportsHandoffQa));
+    (name !== 'handoffQa' || (data?.supportsHandoffQa && (!unavailable || qaTargets.length > 0))));
   const [judge, setJudge] = useState('');
   const native = state.harness === defaultHarness;
   const pinnedJudges = [...new Set([state.config.judgeModel, state.profile.owner.model, state.profile.router.model]
@@ -87,7 +100,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
   const gradeBusy = !!busy || grading || !!data?.canCancel;
   const selectedTest = runRework || runHandoffQa;
   const staleSelection = (extra.runHandoffQa || extra.runRework) && !selectedTest;
-  const gradeDisabled = gradeBusy || staleSelection || (needsJudge && !judgeModel);
+  const gradeDisabled = gradeBusy || staleSelection || (needsJudge && !judgeModel) || (runHandoffQa && verdict.loading);
   const gradingOptions = !regrade ? {} : selectedTest ? {
     runRework, runHandoffQa, ...needsJudge && judgeModel !== state.config.judgeModel && { judgeModel },
   } : { preserveHandoffQa: true };
@@ -104,9 +117,8 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     source.onmessage = ({ data }) => {
       const ev = JSON.parse(data) as StudioEvent;
       setEvents(previous => [...previous.slice(-199), ev]);
-      if (ev.type !== 'codex.event') {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => { reload(); refresh(); }, 300);
+      if (ev.type !== 'codex.event' && timer === undefined) {
+        timer = window.setTimeout(() => { timer = undefined; reload(); refresh(); }, 300);
       }
     };
     return () => { source.close(); window.clearTimeout(timer); };
@@ -138,20 +150,22 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     reload();
     window.dispatchEvent(new Event('daytwobench:refresh'));
   }
+  const gradeLabel = grading ? t('grading') : t(regrade ? 'regradeRun' : 'gradeRun');
   const estimate = data?.estimate;
-  const cost = estimate?.totalTokens ?? arms.reduce((sum, arm) => sum + armTokens(arm), 0);
+  const cost = estimate?.totalTokens ?? metrics.reduce((sum, row) => sum + row.tokens, 0);
   const openCell = (id: string, key: string) => navigate({ task: key, arm: id }, true);
   const selected = (id: string, key: string) => task === key && armId === id;
   return <div className="page">
     <div className="page-heading">
-      <div className="heading-cluster"><h1>{t('overview')}</h1><span aria-live="polite"><Status value={state.status} /></span></div>
-      <div className="actions">
-        <RunPicker runs={runs} run={run} />
+      <div className="heading-cluster"><h1>{t('overview')}</h1><span aria-live="polite"><Status value={state.status} pauseReason={state.pauseReason} /></span></div>
+      <div className="actions live-actions">
+        <RunPicker runs={runs} run={currentRun} filterable />
         {(data?.canCancel || canRetry) && <ConfirmRunAction runId={run.runId} action={data?.canCancel ? 'cancel' : 'retry'}
           full={fullRetry && !data?.canCancel} busy={!!busy || (grading && !data?.canCancel)} confirm={act} />}
+        <Notifications onBlocked={setNotificationsBlocked} />
         {canGrade && <AlertDialog onOpenChange={open => { if (open) { setJudge(''); setExtra({ runRework: false, runHandoffQa: false }); } }}>
-          <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy}>
-            <ClipboardCheck aria-hidden="true" />{grading ? t('grading') : t(regrade ? 'regradeRun' : 'gradeRun')}
+          <AlertDialogTrigger asChild><Button variant="outline" disabled={gradeBusy} title={gradeLabel} aria-label={gradeLabel}>
+            <ClipboardCheck aria-hidden="true" /><span>{gradeLabel}</span>
           </Button></AlertDialogTrigger>
           <AlertDialogContent><AlertDialogHeader>
             <AlertDialogTitle>{t('gradeConfirm')}</AlertDialogTitle>
@@ -160,12 +174,16 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
               {state.hasVerdict && ' ' + t('archiveWarning')}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {qaNotice}
           {regrade && skipped.length > 0 && <fieldset className="supplement-options">
-            <legend>{t('addSkipped')}</legend>
+            <legend>{t(unavailable ? 'optionalTests' : 'addSkipped')}</legend>
             {skipped.map(([, key, label]) => <label key={key} htmlFor={key}>
-              <Checkbox id={key} checked={extra[key]} onCheckedChange={on => setExtra(prev => ({ ...prev, [key]: !!on }))} />
+              <Checkbox id={key} aria-describedby={key === 'runHandoffQa' && unavailable ? 'qa-scope' : undefined}
+                checked={extra[key]} onCheckedChange={on => setExtra(prev => ({ ...prev, [key]: !!on }))} />
               {t(label)}
             </label>)}
+            {unavailable && skipped.some(([, key]) => key === 'runHandoffQa') &&
+              <p id="qa-scope">{t('qaRetryScope', { arms: new Intl.ListFormat(locale).format(qaTargets) })}</p>}
           </fieldset>}
           {needsJudge && <Field><FieldLabel htmlFor="saved-judge">{t('judgeModel')}</FieldLabel>
             <Choice id="saved-judge" label={t('judgeModel')} value={judgeModel ?? ''}
@@ -177,18 +195,21 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>}
         {state.hasVerdict && <Button asChild>
-          <a href={href({ tab: 'evidence', ...runLink(run.runId) })}
+          <a title={t('viewResults')} aria-label={t('viewResults')} href={href({ tab: 'evidence', ...runLink(run.runId) })}
             onClick={navigateClick('evidence', runLink(run.runId))}>
-            {t('viewResults')}<ArrowUpRight aria-hidden="true" /></a></Button>}
+            <span>{t('viewResults')}</span><ArrowUpRight aria-hidden="true" /></a></Button>}
       </div>
     </div>
     {(error || actionError || state.error) && <ErrorNote message={error || actionError || state.error!} retry={error ? reload : undefined} />}
+    {notificationsBlocked && <small role="status">{t('notificationsBlocked')}</small>}
     <div className="run-operations">
       <div><span>{t('evaluationSet')}</span><code>{trackLabel(state)}</code></div>
       <div><span>{t('agentHarness')}</span><code>{[state.harness, state.harnessVersion].filter(Boolean).join(' · ')}</code></div>
       <div>{state.releaseId && <><span>{t('releaseLabel')}</span><code>{state.releaseId}</code></>}<span>{state.isolationMode}</span></div>
-      <div>{!live && <><BranchRun key={state.runId} run={state} /><Storage url={url} /></>}<Notifications /></div>
+      {isTerminalRun(state) && <div><BranchRun key={state.runId} run={state} /><Storage url={url} /></div>}
     </div>
+    {qaNotice}
+    {verdict.error && <ErrorNote message={verdict.error} retry={verdict.refresh} />}
     <BranchOrigin run={state} runs={runs} />
     <ApprovalHistory enabled={state.config.autoApproveEscalations} entries={data?.oracleExchanges} />
     {questions.map(({ arm, taskId, pending }) => <ReplyCard key={pending.id}
@@ -197,7 +218,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
     <section className="panel matrix">
       <div className="metric-strip live-metrics">
         <div><span>{t('tasksPassed')}</span>
-          <strong>{num(passedTasks)} <small>/ {num(allTasks.length)}</small></strong></div>
+          <strong>{num(passedTasks)} <small>/ {num(totalTasks)}</small></strong></div>
         <div><span>{t('agentOwnerTokens')}</span><strong title={num(cost)}>{tokens(cost)}</strong></div>
         <div><span>{t('ownerQuestions')}</span><strong>{data ? num(data.oracleExchanges.filter(isOracleQuestion).length) : '—'}</strong></div>
         <div><span>{t('model')}</span><strong className="model-id" translate="no">{state.config.model}</strong></div>
@@ -208,6 +229,7 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
       </div>
       {estimate?.activity.filter(a => a.warning).map(a => <p key={a.armId} className="silent-warning" role="status">
         {t('silentWarning', { name: a.armId + ' / ' + a.taskId, time: duration(a.silentMs) })}</p>)}
+      <LiveComparison rows={metrics} labels={labels} activity={live ? estimate?.activity : undefined} />
       <div className="panel-heading"><div className="heading-cluster"><Activity aria-hidden="true" /><h2>{t('matrix')}</h2></div>
         <Button asChild variant="outline" size="sm">
           <a href={href({ tab: 'forge', ...runLink(run.runId) })}
@@ -267,7 +289,8 @@ export function Live({ run, runs, refresh }: { run: RunState; runs: RunState[]; 
             <blockquote>{ex.answer}</blockquote>
             <footer>{ex.citedAdrIds.map(adr => <Badge key={adr} variant="outline">{adr}</Badge>)}
               <code>{ex.channel === 'auto_approve' ? t('autoDecision') :
-                ex.decisionClass === 'corrected_decision' ? t('branchOverride') : apiLabel(ex.channel)}</code></footer>
+                ex.decisionClass === 'corrected_decision' ? t('branchOverride') :
+                  apiLabel(ex.requestChannel ?? ex.channel)}</code></footer>
           </article>)}
           {data && !data.oracleExchanges.length && <Placeholder title={t('noQuestions')}
             detail={state.config.oracleEnabled ? t('decisionsHint') : t('oracleDisabled')} />}
@@ -325,7 +348,7 @@ function ReplyCard({ url, name, task, pending, refresh }: {
 }
 
 function EventRow({ event: ev }: { event: StudioEvent }) {
-  const { apiLabel, clock, statusLabel, locale, t } = useI18n();
+  const { apiLabel, clock, statusLabel, t } = useI18n();
   const field = (value: unknown, key: string): unknown =>
     value && typeof value === 'object' && Object.hasOwn(value, key) ? Reflect.get(value, key) : undefined;
   const text = (key: string, source = ev.payload) => {
@@ -336,7 +359,7 @@ function EventRow({ event: ev }: { event: StudioEvent }) {
   const label = ev.type === 'codex.event' ? text('type', item) || text('type') : ev.type;
   const state = text('status') || text('state');
   const detail = text('text', item) || text('command', item) || text('question') ||
-    (state && locale !== 'en' ? statusLabel(state) : state) || apiLabel(text('intent')) || apiLabel(text('phase'));
+    (state && statusLabel(state, text('pauseReason'))) || apiLabel(text('intent')) || apiLabel(text('phase'));
   return <details className="event-row"><summary>
     <time>{clock(ev.ts)}</time><span>{ev.armId ?? apiLabel('studio')}</span><span>{ev.taskId === 'onboarding' ? apiLabel(ev.taskId) : ev.taskId ?? '—'}</span>
     <span>{text('phase') === 'rework' && <Badge>{t('reworkTest')}</Badge>} {apiLabel(label)} {detail && ' · '}{detail}</span></summary>

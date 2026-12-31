@@ -74,7 +74,7 @@
   .metric-stack dt { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
   .metric-stack .metric-arm { display: inline; }
   .metric-stack .baseline-label { margin-inline-start: 5px; }
-  .metric-stack dd { text-align: right; font-variant-numeric: tabular-nums; font-weight: 540; }
+  .metric-stack dd { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; font-weight: 540; }
   .metric-delta { display: inline-block; font-size: 12px; color: var(--secondary); margin-left: 9px; font-weight: 475; }
   .metric-delta[data-change=equal] { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; margin: 0; }
   .metric-delta[data-change=positive] { color: var(--success); }

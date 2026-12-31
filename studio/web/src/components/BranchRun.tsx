@@ -2,7 +2,8 @@ import { MAX_TEXT_INPUT_CHARS } from '../../../src/core/input-limits.js';
 import { useState } from 'react';
 import { GitBranch, GitCompareArrows } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { active, href, navigateClick, post, runLink, runRevision, runUrl, showPage, useAction, useQuery, useResource } from '@/lib/client';
+import { isTerminalRun } from '../../../src/core/run-progress';
+import { href, navigateClick, post, runLink, runRevision, runUrl, showPage, useAction, useQuery, useResource } from '@/lib/client';
 import { columnLabels } from '../../../src/grader/metric-model.js';
 import type { RunState, RunDetail, ArmRunState } from '@/types';
 import { Choice, ErrorNote, Loading } from './shared';
@@ -17,6 +18,7 @@ function nodes(arm: ArmRunState) {
 }
 
 export function BranchRun({ run }: { run: RunState }) {
+  if (!isTerminalRun(run)) return null;
   const targets = Object.values(run.arms).map(arm => [arm.armId, arm.onboarding.checkpointSha256,
     nodes(arm).map(t => [t.taskId, t.status, t.preCommit, t.postCommit, t.checkpointSha256])]);
   return <BranchForm key={JSON.stringify([run.runId, runRevision(run), targets])} run={run} />;
@@ -34,7 +36,7 @@ function BranchForm({ run }: { run: RunState }) {
   const arms = Object.values(run.arms);
   const labels = columnLabels(arms);
   const first = arms.find(a => nodes(a).length);
-  if (active(run) || !first) return null;
+  if (!first) return null;
   const current = arms.find(a => a.armId === armId) ?? first;
   const options = nodes(current);
   const fromTaskId = options.find(x => x.taskId === task)?.taskId;

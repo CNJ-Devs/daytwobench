@@ -42,6 +42,18 @@ test.each(locales)('%s preserves every English message and placeholder in the UI
   compare(reportCatalog.en[1], reportCatalog[locale][1]);
 });
 
+test.each(locales)('%s labels pauses, Forge channels and unavailable answers without wire identifiers', locale => {
+  const messages = catalog[locale];
+  for (const key of ['status.paused', 'pause.operator', 'pause.budget_exceeded', 'pause.quota_exhausted',
+    'pause.rate_limited', 'pause.mixed', 'forge_issue', 'forge_pr', 'qa.answer-timeout', 'qa.answer-failed',
+    'qa.judge-timeout', 'qa.judge-failed', 'qaUnavailable', 'qaRetryScope', 'recordedStageTime'] as const) {
+    expect(messages[key]).not.toBe(key.split('.').at(-1));
+    if (locale !== 'en') expect(messages[key]).not.toBe(catalog.en[key]);
+  }
+  expect(messages.qaRetryScope).toContain('{arms}');
+  expect(messages.recordedStageTime).not.toBe(messages.elapsedTime);
+});
+
 test.each(locales)('%s README preserves English sections, code and links', locale => {
   function structure(lines: string[]) {
     let code = false;

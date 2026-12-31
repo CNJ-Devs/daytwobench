@@ -35,7 +35,8 @@ import { Slider } from '@/components/ui/slider';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ArmIcon, Choice, ErrorNote, Status } from '@/components/shared';
+import { filterRuns } from '@/lib/runs';
+import { ArmIcon, Choice, ErrorNote, Status, useRunFilters } from '@/components/shared';
 import { href, navigate, post, RequestFailure, runLink, showPage, useQuery, useResource } from '@/lib/client';
 import type { AdapterInfo, CatalogResponses, GateReport, ModelParams, RunState, TrackInfo } from '@/types';
 
@@ -50,7 +51,7 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
   tracks: TrackInfo[]; adapters: AdapterInfo[]; runs: RunState[]; onCreated: (run: RunState) => void;
   refreshAdapters: () => void; refreshTracks: () => void;
 }) {
-  const { t, date, num, apiLabel, checkName, checkDetail, findingText, dockerNotice, locale } = useI18n();
+  const { t, num, apiLabel, checkName, checkDetail, findingText, dockerNotice, locale } = useI18n();
   const query = useQuery();
   const [implicit, setImplicit] = useState<string>();
   const requested = query.get('track');
@@ -539,14 +540,7 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
         </div>
       </section>
     </div>
-    {runs.length > 0 && <section className="panel recent">
-      <div className="panel-heading"><div className="heading-cluster"><History aria-hidden="true" /><h2>{t('recentRuns')}</h2></div></div>
-      {runs.slice(0, 4).map(r => <a className="recent-row" key={r.runId} href={href({ tab: 'live', ...runLink(r.runId) })}>
-        <code>{trackLabel(r)}</code><span>{date(r.createdAt)}</span>
-        <span>{t(r.config.arms.length === 1 ? 'oneArm' : 'arms', { count: num(r.config.arms.length) })}</span>
-        <Status value={r.status} /><ArrowUpRight aria-hidden="true" />
-      </a>)}
-    </section>}
+    {launcherActive && runs.length > 0 && <RecentRuns runs={runs} />}
     <Dialog open={launcherActive && review && !!gate} onOpenChange={open => {
       if (!open) reviewRequest.current++;
       setReview(open);
@@ -565,6 +559,51 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
       </div>}
       </DialogContent>
     </Dialog>
+  </div>;
+}
+
+function RecentRuns({ runs }: { runs: RunState[] }) {
+  const { t, num } = useI18n();
+  const { status, search, controls } = useRunFilters();
+  const matches = filterRuns(runs, status, search);
+  return <section className="panel recent">
+    <div className="panel-heading">
+      <div className="heading-cluster"><History aria-hidden="true" /><h2>{t('recentRuns')}</h2>
+        <span className="counter" role="status">{num(matches.length)} / {num(runs.length)}</span>
+      </div>
+      {controls}
+    </div>
+    {matches.length ? <RunRows key={status + ':' + search} runs={matches} /> :
+      <p className="recent-empty">{t('noMatchingRuns')}</p>}
+  </section>;
+}
+
+const runBatch = 12;
+function RunRows({ runs }: { runs: RunState[] }) {
+  const { t, date, num } = useI18n();
+  const list = useRef<HTMLDivElement>(null);
+  const [limit, setLimit] = useState(runBatch);
+  useEffect(() => {
+    if (limit >= runs.length) return;
+    const extend = () => {
+      if (list.current && list.current.getBoundingClientRect().bottom - window.innerHeight <= 240) {
+        setLimit(limit + runBatch);
+      }
+    };
+    extend();
+    window.addEventListener('scroll', extend, { passive: true });
+    window.addEventListener('resize', extend);
+    return () => {
+      window.removeEventListener('scroll', extend);
+      window.removeEventListener('resize', extend);
+    };
+  }, [limit, runs.length]);
+  return <div ref={list}>
+    {runs.slice(0, limit).map(r => <a className="recent-row" key={r.runId} href={href({ tab: 'live', ...runLink(r.runId) })}>
+      <code>{trackLabel(r)}</code><span>{date(r.createdAt)}</span>
+      <span>{t(r.config.arms.length === 1 ? 'oneArm' : 'arms', { count: num(r.config.arms.length) })}</span>
+      <Status value={r.gateStatus === 'BLOCKED' ? 'blocked' : r.status} pauseReason={r.pauseReason} /><ArrowUpRight aria-hidden="true" />
+    </a>)}
   </div>;
 }
 

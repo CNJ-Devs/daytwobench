@@ -60,24 +60,22 @@ export function useLiveActivity() {
     {!!data.pending.length && <span data-count={data.pending.length} />}</span> : null };
 }
 
-export function Notifications() {
+export function Notifications({ onBlocked }: { onBlocked: (denied: boolean) => void }) {
   const { t } = useI18n();
   const [enabled, setEnabled] = useState(() => {
     try { return !!window.Notification && Notification.permission === 'granted' && localStorage.getItem('daytwobench-notifications') === 'on'; }
     catch { return false; } // Without a saved opt-in, notifications stay off.
   });
-  const [denied, setDenied] = useState(false);
   if (!window.Notification) return null;
   async function toggle() {
     try {
-      if (!enabled && await Notification.requestPermission() !== 'granted') { setDenied(true); return; }
+      if (!enabled && await Notification.requestPermission() !== 'granted') { onBlocked(true); return; }
       localStorage.setItem('daytwobench-notifications', enabled ? 'off' : 'on');
-      setEnabled(!enabled); setDenied(false);
-    } catch { setDenied(true); }
+      setEnabled(!enabled); onBlocked(false);
+    } catch { onBlocked(true); }
   }
-  return <><Button aria-label={t('liveNotify')} title={t('liveNotify')} aria-pressed={enabled}
-    size="icon-sm" variant="ghost" onClick={() => void toggle()}>{enabled ? <BellRing /> : <Bell />}</Button>
-    {denied && <small role="status">{t('notificationsBlocked')}</small>}</>;
+  return <Button aria-label={t('liveNotify')} title={t('liveNotify')} aria-pressed={enabled}
+    size="icon-sm" variant="ghost" onClick={() => void toggle()}>{enabled ? <BellRing /> : <Bell />}</Button>;
 }
 
 export function ConfirmRunAction({ name, busy, confirm, ...current }: RunAction & {
@@ -94,8 +92,8 @@ export function ConfirmRunAction({ name, busy, confirm, ...current }: RunAction 
     <AlertDialogTrigger asChild>
       {arm ? <Button size="icon-xs" variant="ghost" disabled={busy} title={label} aria-label={label}>
         {retry ? <RotateCw /> : <Square />}
-      </Button> : <Button variant="outline" disabled={busy}>
-        {retry ? <RotateCw aria-hidden="true" /> : <Square aria-hidden="true" />}{label}
+      </Button> : <Button variant="outline" disabled={busy} title={label} aria-label={label}>
+        {retry ? <RotateCw aria-hidden="true" /> : <Square aria-hidden="true" />}<span>{label}</span>
       </Button>}
     </AlertDialogTrigger>
     <AlertDialogContent><AlertDialogHeader>
