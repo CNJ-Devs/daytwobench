@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NativeUnavailableError, runAppServerTurn } from '../src/core/app-server.js';
+import { NativeUnavailableError, probeAppServerHandshake, runAppServerTurn } from '../src/core/app-server.js';
+import { agentTransport, ensureAgentTransport } from '../src/core/transport.js';
 import { managedRun, groupRecord } from '../src/core/managed-groups.js';
 import { runCodexTurn } from '../src/core/codex-runner.js';
 import type { TurnOptions } from '../src/core/harness.js';
@@ -91,6 +92,35 @@ lines.on('line', line => {
       notify('item/started', { item: { type: 'mcpToolCall', id: 'tool', arguments: 'private-provider' } });
       return complete('completed');
     }
+    if (mode === 'trailing-wait-snapshot') {
+      const message = { type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Wait for confirmation?' };
+      const waitTool = { type: 'dynamicToolCall', id: 't1', tool: 'sleep', arguments: 'private-provider' };
+      const inputTool = { type: 'dynamicToolCall', id: 't2', tool: 'request_user_input_async', arguments: 'private-provider' };
+      item(message);
+      item(waitTool);
+      item(inputTool);
+      return complete('completed', [message, waitTool, inputTool]);
+    }
+    if (mode === 'trailing-action-snapshot') {
+      const message = { type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Working' };
+      const actionTool = { type: 'dynamicToolCall', id: 't3', tool: 'run_check', arguments: 'private-provider' };
+      item(message);
+      item(actionTool);
+      return complete('completed', [message, actionTool]);
+    }
+    if (mode === 'schema-fields') {
+      send({ id: 'owner-schema', method: 'item/tool/requestUserInput', params: {
+        ...scope, itemId: 'ask-schema', isBlocking: true,
+        questions: [
+          { id: 'omitted-secret', question: 'Which environment?', header: 'Environment', options: [{ label: 'Prod', description: 'Production' }] },
+          { id: 'redundant-colon', question: 'Scope: which files should change?', header: 'Scope' },
+          { id: 'redundant-bracket', question: '[Budget]\nWhat is the cap?', header: 'Budget' },
+          { id: 'word-boundary', question: 'Authentication method?', header: 'Auth' },
+          { id: 'blank-header', question: 'Any notes?', header: '   ' },
+        ],
+      } });
+      return;
+    }
     if (mode === 'exit') return process.exit(0);
     if (mode === 'closed-pipe') return process.stdout.end();
     if (mode === 'bad-exit') { process.exitCode = 7; return done(); }
@@ -159,6 +189,9 @@ lines.on('line', line => {
     ];
     send({ id: 'owner-7', method: 'item/tool/requestUserInput',
       params: { ...scope, questions, itemId: 'ask', isBlocking: mode !== 'nonblocking', autoResolutionMs: null } });
+  }
+  if (id === 'owner-schema' && msg.result) {
+    done();
   }
   if (id === 'owner-7' && msg.result) {
     send({ id: 3, method: 'item/tool/requestUserInput', params: { ...scope, itemId: 'ask2', isBlocking: true,
@@ -229,7 +262,11 @@ describe('Codex app-server stdio', () => {
     } });
     expect(declined).toMatchObject({ id: 0, error: { code: -32601 } });
     expect(declined.result).toBeUndefined();
-    expect(ask.mock.calls.map(([text]) => [text])).toEqual([['Which color?\n- Green (Keep the current color)'], ['Which size?'], ['When?']]);
+    expect(ask.mock.calls.map(([text]) => [text])).toEqual([
+      ['[Color]\nWhich color?\n- Green (Keep the current color)'],
+      ['[Size]\nWhich size?'],
+      ['When?'],
+    ]);
     expect(reply).toEqual({ id: 'owner-7', result: { answers: {
       color: { answers: ['Green'] }, ['__proto__']: { answers: ['Small'] },
     } } });
@@ -625,4 +662,318 @@ it('bounds early app-server notifications queued before turn acknowledgement', a
   expect(res.exitCode).not.toBe(0);
   expect(res.startFailure).toBe('unconfirmed');
   expect(res.elapsedMs).toBeLessThan(2000);
+});
+
+it('defaults omitted isSecret to false and formats non-redundant headers cleanly', async () => {
+  const ask = vi.fn().mockResolvedValue('OK');
+  const result = await run('schema-fields', { onUserInput: ask });
+  expect(result.exitCode).toBe(0);
+  expect(ask.mock.calls.map(([text]) => text)).toEqual([
+    '[Environment]\nWhich environment?\n- Prod (Production)',
+    'Scope: which files should change?',
+    '[Budget]\nWhat is the cap?',
+    '[Auth]\nAuthentication method?',
+    'Any notes?',
+  ]);
+});
+
+it('preserves snapshot finalMessage across trailing sleep and request_user_input tool calls while resetting on other tools', async () => {
+  fs.symlinkSync(program, path.join(root, 'codex'));
+  vi.stubEnv('PATH', root);
+  try {
+    const kept = await runCodexTurn({
+      codexHome: path.join(root, 'home'), cwd: path.join(root, 'work'), model: 'fake-model',
+      sandbox: 'workspace-write', timeoutSec: 3, prompt: 'Work.', transport: 'app-server',
+      env: { SCENARIO: 'trailing-wait-snapshot' }, onUserInput: async () => 'unused',
+    });
+    expect(kept).toMatchObject({ ok: true, finalMessage: 'Wait for confirmation?' });
+    expect(JSON.stringify(kept)).not.toContain('private-provider');
+
+    const cleared = await runCodexTurn({
+      codexHome: path.join(root, 'home'), cwd: path.join(root, 'work'), model: 'fake-model',
+      sandbox: 'workspace-write', timeoutSec: 3, prompt: 'Work.', transport: 'app-server',
+      env: { SCENARIO: 'trailing-action-snapshot' }, onUserInput: async () => 'unused',
+    });
+    expect(cleared).toMatchObject({ ok: false, finalMessage: '' });
+  } finally { vi.unstubAllEnvs(); }
+});
+
+describe('app-server handshake probe and transport negotiation', () => {
+  function writeResponder(file: string, body: string) {
+    fs.writeFileSync(file, `#!${process.execPath}\n${body}\n`, { mode: 0o700 });
+    return file;
+  }
+
+  it('passes a zero-token initialize/initialized handshake without sending thread/start or turn/start', async () => {
+    const traceFile = path.join(root, 'probe-trace.jsonl');
+    const mockCli = writeResponder(path.join(root, 'mock-codex'), String.raw`
+const fs = require('node:fs');
+const { createInterface } = require('node:readline');
+const trace = msg => fs.appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(msg) + '\n');
+trace({ argv: process.argv.slice(2), codexHome: process.env.CODEX_HOME });
+const lines = createInterface({ input: process.stdin });
+lines.on('line', line => {
+  const msg = JSON.parse(line);
+  trace(msg);
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ id: msg.id, result: { userAgent: 'mock-codex' } }));
+  }
+});
+`);
+    const result = await probeAppServerHandshake(mockCli, { timeoutMs: 3000 });
+    expect(result.status).toBe('passed');
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+    const frames = fs.readFileSync(traceFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(frames[0].argv).toEqual([
+      'app-server', '--stdio',
+      '-c', 'features.hooks=false',
+      '-c', 'approval_policy="never"',
+      '-c', 'features.skip_host_skill_discovery=true',
+    ]);
+    expect(frames.slice(1).map(f => f.method)).toEqual(['initialize', 'initialized']);
+    expect(frames.some(f => f.method === 'thread/start' || f.method === 'turn/start')).toBe(false);
+    expect(fs.existsSync(frames[0].codexHome)).toBe(false);
+  });
+
+  it.each([
+    ['rpc error', `require('node:readline').createInterface({ input: process.stdin }).on('line', () => console.log(JSON.stringify({ id: 1, error: { code: -32601, message: 'unsupported' } })));`],
+    ['unsupported exit', `process.exit(2);`],
+    ['invalid json', `console.log('not-json');`],
+    ['non-object result', `require('node:readline').createInterface({ input: process.stdin }).on('line', () => console.log(JSON.stringify({ id: 1, result: 'ok' })));`],
+    ['timeout', `process.stdin.resume(); setInterval(() => {}, 1000);`],
+  ])('returns unavailable on %s', async (_, body) => {
+    const mockCli = writeResponder(path.join(root, 'bad-codex'), body);
+    const result = await probeAppServerHandshake(mockCli, { timeoutMs: 150 });
+    expect(result.status).toBe('unavailable');
+  });
+
+  it('kills a hanging probe process cleanly when aborted', async () => {
+    const pidFile = path.join(root, 'probe-pid');
+    const mockCli = writeResponder(path.join(root, 'hang-codex'), `
+require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.on('SIGTERM', () => {});
+process.stdin.resume();
+setInterval(() => {}, 1000);
+`);
+    const controller = new AbortController();
+    const pending = probeAppServerHandshake(mockCli, { timeoutMs: 5000, abortSignal: controller.signal });
+    await vi.waitFor(() => expect(fs.existsSync(pidFile)).toBe(true), { timeout: 2000 });
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it('caches transport negotiation per cliFingerprint, coalesces concurrent probes, and enforces safety gates', async () => {
+    const dataRoot = path.join(root, 'studio-data');
+    fs.mkdirSync(dataRoot, { recursive: true });
+    let fp = 'fp-v1';
+    const binary = () => ({ file: '/fake/codex', fingerprint: fp });
+    const sessions = new Set<string>();
+    const getSessions = () => new Set(sessions);
+
+    // Cold cache + concurrent coalescing: two parallel calls share one probe.
+    let calls = 0;
+    const gate = Promise.withResolvers<void>();
+    const slowProbe = vi.fn(async () => {
+      calls += 1;
+      await gate.promise;
+      return { status: 'passed' as const, elapsedMs: 18 };
+    });
+    const p1 = ensureAgentTransport(dataRoot, { probe: slowProbe, binary, sessionFiles: getSessions });
+    const p2 = ensureAgentTransport(dataRoot, { probe: slowProbe, binary, sessionFiles: getSessions });
+    gate.resolve();
+    expect(await Promise.all([p1, p2])).toEqual(['app-server', 'app-server']);
+    expect(calls).toBe(1);
+
+    const transportFile = path.join(dataRoot, '.local', 'transport.json');
+    const saved = JSON.parse(fs.readFileSync(transportFile, 'utf8'));
+    expect(saved).toMatchObject({
+      native: { status: 'passed', elapsedMs: 18 },
+      personalSessionsAdded: 0,
+      fingerprint: 'fp-v1',
+    });
+
+    // Warm cache hit: no re-probe when fingerprint matches.
+    const unusedProbe = vi.fn(async () => ({ status: 'unavailable' as const, elapsedMs: 5 }));
+    expect(await ensureAgentTransport(dataRoot, { probe: unusedProbe, binary, sessionFiles: getSessions })).toBe('app-server');
+    expect(unusedProbe).not.toHaveBeenCalled();
+
+    // Fingerprint change triggers re-probe and falls back cleanly on failure.
+    fp = 'fp-v2';
+    const failProbe = vi.fn(async () => ({ status: 'unavailable' as const, elapsedMs: 12 }));
+    expect(await ensureAgentTransport(dataRoot, { probe: failProbe, binary, sessionFiles: getSessions })).toBe('exec');
+    expect(failProbe).toHaveBeenCalledOnce();
+    expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toMatchObject({
+      native: { status: 'unavailable', elapsedMs: 12 },
+      personalSessionsAdded: 0,
+      fingerprint: 'fp-v2',
+    });
+    // Cached unavailable also hits fast path without re-probing.
+    expect(await ensureAgentTransport(dataRoot, { probe: unusedProbe, binary, sessionFiles: getSessions })).toBe('exec');
+    expect(unusedProbe).not.toHaveBeenCalled();
+
+    // Refuses app-server when personalSessionsAdded > 0.
+    fp = 'fp-v3';
+    const leakyProbe = vi.fn(async () => {
+      sessions.add('/personal/.codex/sessions/leaked.jsonl');
+      return { status: 'passed' as const, elapsedMs: 9 };
+    });
+    expect(await ensureAgentTransport(dataRoot, { probe: leakyProbe, binary, sessionFiles: getSessions })).toBe('exec');
+    expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toMatchObject({
+      native: { status: 'unavailable' },
+      personalSessionsAdded: 1,
+      fingerprint: 'fp-v3',
+    });
+
+    // Does not cache aborted probe.
+    fp = 'fp-v4';
+    const beforeAbort = fs.readFileSync(transportFile, 'utf8');
+    const abortController = new AbortController();
+    const abortingProbe = vi.fn(async (_exe: string, opts?: { abortSignal?: AbortSignal }) => {
+      abortController.abort();
+      opts?.abortSignal?.throwIfAborted();
+      return { status: 'passed' as const, elapsedMs: 5 };
+    });
+    await expect(ensureAgentTransport(dataRoot, {
+      signal: abortController.signal, probe: abortingProbe, binary, sessionFiles: getSessions,
+    })).rejects.toThrow();
+    expect(fs.readFileSync(transportFile, 'utf8')).toBe(beforeAbort);
+
+    // Mid-probe binary swap refuses app-server without caching passed.
+    fp = 'fp-v5';
+    const swapProbe = vi.fn(async () => {
+      fp = 'fp-v5-swapped';
+      return { status: 'passed' as const, elapsedMs: 7 };
+    });
+    expect(await ensureAgentTransport(dataRoot, { probe: swapProbe, binary, sessionFiles: getSessions })).toBe('exec');
+    expect(fs.readFileSync(transportFile, 'utf8')).toBe(beforeAbort);
+
+    // Preserves extra probe-models keys (router/owner/alternateRouter) when updating same fingerprint.
+    fp = 'fp-v6';
+    fs.writeFileSync(transportFile, JSON.stringify({
+      native: { status: 'timeout', elapsedMs: 8650 },
+      router: { status: 'passed' },
+      owner: { status: 'passed' },
+      alternateRouter: { status: 'passed' },
+      personalSessionsAdded: 0,
+      fingerprint: 'fp-v6',
+    }));
+    const recoverProbe = vi.fn(async () => ({ status: 'passed' as const, elapsedMs: 22 }));
+    expect(await ensureAgentTransport(dataRoot, { probe: recoverProbe, binary, sessionFiles: getSessions })).toBe('app-server');
+    expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toMatchObject({
+      native: { status: 'passed', elapsedMs: 22 },
+      router: { status: 'passed' },
+      owner: { status: 'passed' },
+      alternateRouter: { status: 'passed' },
+      personalSessionsAdded: 0,
+      fingerprint: 'fp-v6',
+    });
+  });
+
+  it('auto-negotiates app-server on launch and preserves recorded transport on existing runs across retry, resume, and branch', async () => {
+    const { BenchOrchestrator } = await import('../src/engine/orchestrator.js');
+    const { requirePreflight } = await import('../src/engine/preflight.js');
+    const { createBranch } = await import('../src/engine/branch.js');
+    const { makeTrack, runInput, ScriptedCodex, write } = await import('./bench-fixture.js');
+
+    const studioDir = path.join(root, 'studio');
+    const preflightDir = path.join(root, 'studio-preflight');
+    fs.mkdirSync(studioDir, { recursive: true });
+    fs.mkdirSync(preflightDir, { recursive: true });
+    vi.spyOn(os, 'homedir').mockReturnValue(root);
+    makeTrack(studioDir);
+    makeTrack(preflightDir);
+    write(path.join(root, '.codex', 'auth.json'), '{"token":"fixture"}');
+    const binDir = path.join(root, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const model = (slug: string) => ({ slug, display_name: slug, visibility: 'list', supported_reasoning_levels:
+      ['low', 'medium', 'persistent'].map(effort => ({ effort })) });
+    const models = ['gpt-6-luna', 'gpt-6.3-astra'].map(model);
+    writeResponder(path.join(binDir, 'codex'), String.raw`
+const { createInterface } = require('node:readline');
+const args = process.argv.slice(2);
+if (args.join(' ') === 'debug models --bundled') {
+  console.log(JSON.stringify({ models: ${JSON.stringify(models)} }));
+  process.exit(0);
+}
+if (args.includes('--version')) { console.log('codex-cli 0.178.0'); process.exit(0); }
+const lines = createInterface({ input: process.stdin });
+lines.on('line', line => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') console.log(JSON.stringify({ id: msg.id, result: { userAgent: 'mock' } }));
+});
+`);
+    vi.stubEnv('PATH', binDir + path.delimiter + process.env.PATH);
+    try {
+      // Foreground launch path auto-negotiates app-server before synchronous createRun.
+      const realStudio = new BenchOrchestrator(studioDir);
+      expect(agentTransport(studioDir)).toBe('exec');
+      await realStudio.checkLaunchTools(runInput);
+      expect(agentTransport(studioDir)).toBe('app-server');
+      const launched = realStudio.createRun(runInput);
+      expect(launched.agentTransport).toBe('app-server');
+      expect(launched.harnessRuntimeDigest).toBeTruthy();
+
+      // Detached launch path (requirePreflight) also auto-negotiates app-server.
+      const preflightStudio = new BenchOrchestrator(preflightDir);
+      expect(agentTransport(preflightDir)).toBe('exec');
+      await requirePreflight(preflightStudio, runInput);
+      expect(agentTransport(preflightDir)).toBe('app-server');
+      expect(preflightStudio.createRun(runInput).agentTransport).toBe('app-server');
+
+      // Existing exec run preserves agentTransport='exec' across branch, retry, and resume
+      // even though transport.json now approves app-server.
+      const scripted = new ScriptedCodex().studio(studioDir);
+      const execRun = scripted.createRun(runInput);
+      expect(execRun.agentTransport).toBe('exec');
+      const completed = await scripted.executeRun(execRun.runId, { autoGrade: false });
+      expect(completed.status).toBe('completed');
+      expect(completed.agentTransport).toBe('exec');
+
+      const branched = await createBranch(scripted, execRun.runId, { armId: 'agent-default', fromTaskId: 'task-01' });
+      expect(branched.agentTransport).toBe('exec');
+
+      // Cancelled exec run -> retryRun preserves exec transport.
+      const retryScript = new ScriptedCodex();
+      let retryRunId = '';
+      let cancelled = false;
+      const retryStudio = new BenchOrchestrator(studioDir, undefined, {
+        transport: 'exec',
+        turnRunner: async opts => {
+          if (!cancelled && opts.prompt.startsWith('# Repository setup')) {
+            cancelled = retryStudio.cancelRun(retryRunId);
+          }
+          return retryScript.run(opts);
+        },
+      });
+      ({ runId: retryRunId } = retryStudio.createRun(runInput));
+      const stopped = await retryStudio.executeRun(retryRunId, { autoGrade: false });
+      expect(stopped.status).toBe('cancelled');
+      expect(stopped.agentTransport).toBe('exec');
+      const retried = await retryStudio.retryRun(retryRunId, { armId: 'agent-default', full: true, autoGrade: false });
+      expect(retried.status).toBe('completed');
+      expect(retried.agentTransport).toBe('exec');
+
+      // Paused exec run -> resumeRun preserves exec transport.
+      const pauseScript = new ScriptedCodex();
+      let pausedRunId = '';
+      const pauseStudio = new BenchOrchestrator(studioDir, undefined, {
+        transport: 'exec',
+        turnRunner: async opts => {
+          if (opts.prompt.startsWith('# Repository setup')) pauseStudio.pauseRun(pausedRunId);
+          return pauseScript.run(opts);
+        },
+      });
+      ({ runId: pausedRunId } = pauseStudio.createRun(runInput));
+      const paused = await pauseStudio.executeRun(pausedRunId, { autoGrade: false });
+      expect(paused.status).toBe('paused');
+      expect(paused.agentTransport).toBe('exec');
+      const resumed = await pauseStudio.resumeRun(pausedRunId, {});
+      expect(resumed.agentTransport).toBe('exec');
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
 });

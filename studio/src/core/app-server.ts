@@ -3,13 +3,16 @@ import { gitDirectoryPattern } from './patterns.js';
 import { version as studioVersion } from './release-info.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { codexProcessEnv, createIsolatedCodexHome, sealIsolatedCodexHome } from './codex-home.js';
 import { agentProcessEnv, providerSettings } from './codex-runner.js';
-import { isEventItem, resetsReply } from './harness-events.js';
+import { isEventItem, itemResetsReply } from './harness-events.js';
 import type { TurnOptions, TurnResult } from './harness.js';
 import { registerGroup } from './managed-groups.js';
 import { deadlines, emptyProcess, maxLineBytes, type ManagedRunResult } from './process.js';
+import { DEFAULT_MODEL_ID } from './types.js';
 
 /** Only unsupported transports that have never received turn/start may be retried. */
 export class NativeUnavailableError extends Error {
@@ -65,10 +68,23 @@ const turn = z.object({ id, status: z.enum(['inProgress', 'failed', 'interrupted
 const userInput = z.object({
   threadId: id, turnId: id, isBlocking: z.boolean().default(true),
   questions: z.array(z.object({
-    id, question: z.string().refine(text => text.trim().length > 0), isSecret: z.literal(false),
+    id, header: z.string().nullish(), question: z.string().refine(text => text.trim().length > 0),
+    isSecret: z.literal(false).default(false),
     options: z.array(z.object({ label: id, description: z.string() })).nullish(),
   })).nonempty().refine(qs => new Set(qs.map(q => q.id)).size === qs.length),
 });
+
+function formatUserInputQuestion(question: string, header?: string | null, options?: { label: string; description: string }[] | null) {
+  const trimmedHeader = header?.trim();
+  const lowerQuestion = question.trim().toLowerCase();
+  const lowerHeader = trimmedHeader?.toLowerCase();
+  const hasPrefix = (prefix: string) =>
+    lowerQuestion.startsWith(prefix) && (lowerQuestion.length === prefix.length || !/[a-z0-9]/i.test(lowerQuestion[prefix.length]));
+  const redundant = !lowerHeader || hasPrefix(lowerHeader) || hasPrefix(`[${lowerHeader}]`);
+  const body = redundant ? question : `[${trimmedHeader}]\n${question}`;
+  const choices = options?.map(o => `- ${o.label} (${o.description})`) ?? [];
+  return [body, ...choices].join('\n');
+}
 const count = z.number().int().nonnegative().safe();
 const counts = z.object({
   inputTokens: count, cachedInputTokens: count, outputTokens: count, reasoningOutputTokens: count,
@@ -113,8 +129,13 @@ const tracedItem = z.discriminatedUnion('type', [
 
 function execItem(raw: { type: string }) {
   const { type } = raw;
-  if (type === 'mcpToolCall' || type === 'dynamicToolCall') {
-    return { id: z.object({ id }).parse(raw).id, type: type === 'mcpToolCall' ? 'mcp_tool_call' : 'tool_call' };
+  if (type === 'mcpToolCall') {
+    return { id: z.object({ id }).parse(raw).id, type: 'mcp_tool_call' as const };
+  }
+  if (type === 'dynamicToolCall') {
+    const parsed = z.object({ id, name: z.string().optional(), tool: z.string().optional() }).parse(raw);
+    const name = (parsed.name?.trim() || parsed.tool?.trim() || '').slice(0, 100);
+    return { id: parsed.id, type: 'tool_call' as const, ...(name && { name }) };
   }
   if (!tracedItem.optionsMap.has(type)) return;
   const item = tracedItem.parse(raw);
@@ -309,8 +330,8 @@ export async function runAppServerTurn(
         const result: Record<string, { answers: string[] }> = Object.create(null);
         for (const q of questions) {
           if (pending.get(key) !== input) return;
-          const choices = q.options?.map(o => `- ${o.label} (${o.description})`) ?? [];
-          const answer = await Promise.race([ask([q.question, ...choices].join('\n'), controller.signal, isBlocking), released]);
+          const prompt = formatUserInputQuestion(q.question, q.header, q.options);
+          const answer = await Promise.race([ask(prompt, controller.signal, isBlocking), released]);
           if (pending.get(key) !== input) return;
           if (typeof answer !== 'string' || !answer.trim()) throw new Error();
           result[q.id] = { answers: [answer] };
@@ -353,7 +374,7 @@ export async function runAppServerTurn(
     }
 
     function trackReply(value: ExecItem) {
-      if (resetsReply(value.type)) reply = 'text' in value ? value.text : '';
+      if (itemResetsReply(value)) reply = 'text' in value ? value.text : '';
     }
 
     function liveItem(raw: unknown, done: boolean) {
@@ -573,4 +594,210 @@ export async function runAppServerTurn(
       capabilities: { experimentalApi: true, requestAttestation: false },
     } });
   }).finally(() => unregister?.());
+}
+
+export interface AppServerProbeResult {
+  status: 'passed' | 'unavailable';
+  elapsedMs: number;
+}
+
+/** Deterministic, zero-token stdio handshake probe. Never starts a thread or turn. */
+export async function probeAppServerHandshake(
+  executable: string,
+  opts: { timeoutMs?: number; abortSignal?: AbortSignal } = {},
+): Promise<AppServerProbeResult> {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  const timeoutMs = Math.max(1, opts.timeoutMs ?? 5000);
+  opts.abortSignal?.throwIfAborted();
+
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'd2b-app-server-probe-'));
+  const codexHome = path.join(tmpDir, '.codex-home');
+  try {
+    let env: NodeJS.ProcessEnv;
+    try {
+      createIsolatedCodexHome({ targetDir: codexHome, model: DEFAULT_MODEL_ID, reasoningEffort: 'low' });
+      env = codexProcessEnv(codexHome);
+    } catch {
+      return { status: 'unavailable', elapsedMs: elapsed() };
+    }
+
+    const child = spawn(executable, [
+      'app-server', '--stdio',
+      '-c', 'features.hooks=false',
+      '-c', 'approval_policy="never"',
+      '-c', 'features.skip_host_skill_discovery=true',
+    ], { cwd: tmpDir, detached: true, stdio: 'pipe', env });
+
+    let unregister: ReturnType<typeof registerGroup>;
+    return await new Promise<AppServerProbeResult>((resolve, reject) => {
+      let settled = false;
+      let passed = false;
+      let aborted = false;
+      let pendingLine = '';
+      let pendingLineBytes = 0;
+      let terminateTimer: NodeJS.Timeout | undefined;
+      let killTimer: NodeJS.Timeout | undefined;
+      let stopping: 'none' | 'graceful' | 'forced' = 'none';
+
+      function signalGroup(signal: NodeJS.Signals) {
+        if (!child.pid || child.pid <= 1) return;
+        try { process.kill(-child.pid, signal); }
+        catch {
+          try { child.kill(signal); } catch { /* The child has already exited. */ }
+        }
+      }
+
+      function clearTimers() {
+        clearTimeout(wallTimer);
+        clearTimeout(terminateTimer);
+        clearTimeout(killTimer);
+      }
+
+      function forceStop() {
+        if (stopping === 'forced') return;
+        stopping = 'forced';
+        clearTimeout(terminateTimer);
+        clearTimeout(killTimer);
+        try { child.stdin.end(); } catch { /* Ignore closed pipe. */ }
+        signalGroup('SIGTERM');
+        killTimer = setTimeout(() => {
+          signalGroup('SIGKILL');
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, 250);
+      }
+
+      function gracefulStop() {
+        if (stopping !== 'none') return;
+        stopping = 'graceful';
+        try { child.stdin.end(); } catch { /* Ignore closed pipe. */ }
+        terminateTimer = setTimeout(() => signalGroup('SIGTERM'), 350);
+        killTimer = setTimeout(() => {
+          signalGroup('SIGKILL');
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, 750);
+      }
+
+      function finish() {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        opts.abortSignal?.removeEventListener('abort', onAbort);
+        if (aborted) {
+          reject(opts.abortSignal?.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+          return;
+        }
+        resolve({ status: passed ? 'passed' : 'unavailable', elapsedMs: elapsed() });
+      }
+
+      const onAbort = () => {
+        if (settled) return;
+        aborted = true;
+        passed = false;
+        forceStop();
+      };
+
+      const wallTimer = setTimeout(() => {
+        if (settled) return;
+        if (!passed) {
+          forceStop();
+        } else {
+          signalGroup('SIGKILL');
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }
+      }, timeoutMs);
+
+      function handleLine(line: string) {
+        if (settled || passed || aborted || !line.trim()) return;
+        let raw: unknown;
+        try { raw = JSON.parse(line); }
+        catch { forceStop(); return; }
+        const parsed = envelope.safeParse(raw);
+        if (!parsed.success) { forceStop(); return; }
+        const msg = parsed.data;
+        if (msg.method) {
+          if (msg.id !== undefined) forceStop();
+          return;
+        }
+        if (msg.id !== 1 || msg.error || !isRecord(msg.result)) {
+          forceStop();
+          return;
+        }
+        passed = true;
+        try {
+          if (child.stdin.writable) child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n');
+        } catch { /* Ignore closed pipe. */ }
+        gracefulStop();
+      }
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        if (settled || passed || aborted) return;
+        const parts = chunk.split('\n');
+        for (const [index, part] of parts.entries()) {
+          pendingLineBytes += Buffer.byteLength(part);
+          if (pendingLineBytes > maxLineBytes) {
+            forceStop();
+            child.stdout.destroy();
+            return;
+          }
+          pendingLine += part;
+          if (index < parts.length - 1) {
+            const line = pendingLine.replace(/\r$/, '');
+            pendingLine = '';
+            pendingLineBytes = 0;
+            handleLine(line);
+            if (passed || stopping !== 'none') return;
+          }
+        }
+      });
+      child.stdout.on('end', () => {
+        if (pendingLine) {
+          const line = pendingLine.replace(/\r$/, '');
+          pendingLine = '';
+          pendingLineBytes = 0;
+          handleLine(line);
+        }
+        if (!passed && stopping === 'none') forceStop();
+      });
+      child.stderr.resume();
+      child.on('error', finish);
+      child.stdout.on('error', () => forceStop());
+      child.stderr.on('error', () => forceStop());
+      child.stdin.on('error', () => { if (!passed) forceStop(); });
+      child.on('exit', () => {
+        signalGroup('SIGKILL');
+      });
+      child.on('close', finish);
+
+      try { if (child.pid) unregister = registerGroup(child.pid); }
+      catch {
+        forceStop();
+        signalGroup('SIGKILL');
+        return;
+      }
+      opts.abortSignal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        child.stdin.write(JSON.stringify({
+          id: 1,
+          method: 'initialize',
+          params: {
+            clientInfo: { name: 'daytwobench-studio', title: null, version: studioVersion },
+            capabilities: { experimentalApi: true, requestAttestation: false },
+          },
+        }) + '\n');
+      } catch {
+        forceStop();
+      }
+    }).finally(() => unregister?.());
+  } finally {
+    try { sealIsolatedCodexHome(codexHome); } catch { /* Ignore cleanup failure if uninitialized. */ }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }

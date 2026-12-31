@@ -26,7 +26,7 @@ import { prepareRunRuntime, resolveModels, runModelRunner } from '../core/model-
 import { ProfileStore } from '../core/profiles.js';
 import { assertHarness, binaryHash, identifyRuntime, registeredHarness } from '../core/harness-runtime.js';
 import { saveHarness } from '../core/harness-registry.js';
-import { agentTransport } from '../core/transport.js';
+import { agentTransport, ensureAgentTransport } from '../core/transport.js';
 import { ToolStore } from '../core/tools.js';
 import { captureProtectedPaths } from '../core/protected-paths.js';
 import { CatalogError, requireValid, type Pack } from '../core/packs.js';
@@ -112,12 +112,22 @@ export class BenchOrchestrator {
     await checkWorkflowTools(this.studioRoot, state.config.arms.map(id => this.armAdapter(state, id)), state.isolationMode, true, signal);
   }
 
+  public async negotiateTransport(input: RunInput, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const config = RunConfigSchema.parse(input);
+    if (config.isolationMode !== 'docker' && (config.harness ?? defaultHarness) === defaultHarness &&
+        !this.dependencies.turnRunner && !this.dependencies.transport) {
+      await ensureAgentTransport(this.studioRoot, { signal });
+    }
+  }
+
   public async checkLaunchTools(input: RunInput, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const config = RunConfigSchema.parse(input);
     if (input.expectedRevisions) checkReviewedCatalog(this, input, reviewCatalog(this));
     const extensions = this.workflows.list();
     await checkWorkflowTools(this.studioRoot, config.arms.map(id => getAdapter(id, extensions)), config.isolationMode, true, signal);
+    await this.negotiateTransport(config, signal);
   }
 
   private prepareRun(input: RunInput) {
