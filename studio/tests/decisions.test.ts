@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { responseSchema, blindIdentities } from '../src/core/structured-output.js';
 import type { TurnOptions, TurnResult } from '../src/core/harness.js';
+import { ModelRequestError } from '../src/core/backoff.js';
 import { git } from '../src/core/git.js';
 import { emptyUsage, OracleExchangeSchema } from '../src/core/types.js';
 import { buildOracleExchange, CodexOwnerOracle, ORACLE_RESPONSE_SCHEMA, type OracleAskInput } from '../src/oracle/owner-oracle.js';
@@ -159,7 +160,7 @@ describe('blind turn supervisor', () => {
   });
 
   it.each([
-    'not JSON', { intent: 'completed' }, { intent: 'unknown', question: '' },
+    'not JSON', 'malformed PRIVATE_FAILURE HTTP 429', { intent: 'completed' }, { intent: 'unknown', question: '' },
     { intent: 'completed', question: '', extra: true }, { intent: 'needs_human_or_owner', question: ' ' },
     { intent: 'needs_continue', question: 1 }, { intent: 'completed', question: 'Still blocked?' },
     new Error('PRIVATE_FAILURE'),
@@ -168,6 +169,67 @@ describe('blind turn supervisor', () => {
     await expect(new TurnSupervisor({ ...turn, router }).classify({ cwd, message: 'TASK_COMPLETE' }))
       .rejects.toThrow(/^The turn supervisor could not determine a valid intent\.$/);
     checkBlind(turn.calls[0], ROUTER_RESPONSE_SCHEMA);
+  });
+
+  it.each([
+    [{ timedOut: true }, 'Turn supervisor request timed out.'],
+    [{ transportInterrupted: true }, 'Turn supervisor transport failed.'],
+    [{ errors: ['PRIVATE_FAILURE stream disconnected'] }, 'Turn supervisor transport failed.'],
+    [{ errors: ['HTTP 429 PRIVATE_FAILURE insufficient_quota'] }, 'HTTP 429. Provider quota exhausted.'],
+    [{ status: 429 }, 'HTTP 429. Provider rate limit reached.'],
+    [{ errors: ['PRIVATE_FAILURE rate limit'] }, 'HTTP 429. Provider rate limit reached.'],
+  ] satisfies [Partial<TurnResult>, string][])('sanitizes a failed turn and charges its usage once (%#)', async (overrides, message) => {
+    const turn = fake('PRIVATE_FAILURE', { ok: false, ...overrides });
+    const onInvalidUsage = vi.fn();
+    await expect(new TurnSupervisor({ ...turn, router }).classify({ cwd, message: 'Done', onInvalidUsage }))
+      .rejects.toMatchObject({ message });
+    expect(onInvalidUsage.mock.calls).toEqual([[usage]]);
+  });
+
+  it.each([
+    new Error('PRIVATE_FAILURE Native API state operation timed out'),
+    new Error('PRIVATE_FAILURE request timed out'),
+    new Error('Model transport retries exhausted.'),
+    Object.assign(new Error('PRIVATE_FAILURE'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    new ModelRequestError(503),
+    new ModelRequestError(undefined, undefined, true),
+  ])('sanitizes thrown transport errors (%#)', async error => {
+    await expect(new TurnSupervisor({ ...fake(error), router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'Turn supervisor transport failed.' });
+  });
+
+  it('uses structured quota errors without exposing provider details', async () => {
+    const error = Object.assign(new Error('PRIVATE_FAILURE'), { status: 429, code: 'insufficient_quota' });
+    await expect(new TurnSupervisor({ ...fake(error), router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'HTTP 429. Provider quota exhausted.' });
+  });
+
+  it('preserves abort reasons before and during classification and charges received usage', async () => {
+    const turn = fake('PRIVATE_FAILURE');
+    const supervisor = new TurnSupervisor({ ...turn, router });
+    const controller = new AbortController();
+    const onInvalidUsage = vi.fn();
+    const classify = (abortSignal: AbortSignal) => supervisor.classify({ cwd, message: 'Done', abortSignal, onInvalidUsage });
+    const before = AbortSignal.abort();
+    await expect(classify(before)).rejects.toBe(before.reason);
+    const pending = classify(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    expect(onInvalidUsage.mock.calls).toEqual([[usage]]);
+  });
+
+  it('reports runner cancellation without an external signal as an abort', async () => {
+    const turn = fake('PRIVATE_FAILURE', { cancelled: true });
+    await expect(new TurnSupervisor({ ...turn, router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('keeps tool violations unclassified even when errors mention provider limits', async () => {
+    const turn = fake('PRIVATE_FAILURE', {
+      errors: ['HTTP 429'], commands: [{ command: 'cat file', exitCode: 0, status: 'completed' }],
+    });
+    await expect(new TurnSupervisor({ ...turn, router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'The turn supervisor could not determine a valid intent.' });
   });
 
   it('rejects a completion with tool activity or failed execution', async () => {
