@@ -9,13 +9,14 @@ export type Page = 'launcher' | 'live' | 'forge' | 'evidence';
 type Query = Record<string, string | number | null | undefined>;
 
 export const clearNavSource = { from: null };
+export const clearForgeBoard = { pr: null, issue: null, diff: null, file: null, line: null, sha: null, view: null, filter: null, task: null };
 
 export function hasRunReturnSource(params: URLSearchParams) {
   return params.get('tab') === 'forge' && params.get('from') === 'run' && !!params.get('run');
 }
 
 function forgeSource(run: string, arm?: string) {
-  return { run, arm, from: 'run' };
+  return { ...clearForgeBoard, run, arm: arm ?? null, from: 'run' };
 }
 
 export function forgeFromRunHref(runId: string, armId?: string) {
@@ -31,7 +32,7 @@ export function openForgeFromRun(runId: string, armId?: string) {
 }
 
 export function returnToSourceRun(run: string) {
-  showPage('live', { run });
+  showPage('live', { ...clearForgeBoard, run });
 }
 
 export const clearReportView = { arms: null, metrics: null, baseline: null };
@@ -47,7 +48,8 @@ export function href(changes: Query) {
 
 function queryHref(search: string, changes: Query) {
   const params = new URLSearchParams(search);
-  const target = changes.tab && changes.tab !== 'evidence' ? { ...clearEvidence, ...changes } : changes;
+  const withSource = changes.tab && !('from' in changes) ? { ...clearNavSource, ...changes } : changes;
+  const target = withSource.tab && withSource.tab !== 'evidence' ? { ...clearEvidence, ...withSource } : withSource;
   for (const [k, v] of Object.entries(target)) {
     if (v === undefined || v === null || v === '') params.delete(k);
     else params.set(k, String(v));
@@ -240,5 +242,5 @@ export function useResource<T>(url?: string, options: number | { post?: unknown;
 }
 
 export const runLink = (run: string) => ({
-  run, ...clearEvidence, arm: null, pr: null, issue: null, diff: null, file: null, line: null, sha: null, view: null, filter: null, task: null,
+  run, ...clearEvidence, ...clearNavSource, ...clearForgeBoard, arm: null,
 });

@@ -148,7 +148,7 @@
   .brand { color: var(--foreground); white-space: nowrap; font-size: 17px; font-weight: 650; letter-spacing: -.043em; }
   .brand em { font-style: normal; color: var(--secondary); font-weight: 455; }
   .brand img { flex: none; }
-  .nav-tabs { gap: 20px; }
+  .nav-tabs { gap: clamp(8px, 1.3vw, 19px); }
   .nav-tabs, .forge-toolbar [role=tablist] { align-self: stretch; height: auto; padding: 0; }
   [data-variant=line] > [role=tab] {
     color: var(--secondary); border: 0; height: 100%; font-size: 13.5px; letter-spacing: -.012em;
@@ -368,13 +368,14 @@
   }
   .circle[data-checked=true] { color: white; background: #285fca; border-color: transparent; }
   .dark .circle[data-checked=true] { background: #4277de; }
-  .info-tip { position: relative; display: inline-flex; }
-  .info-tip .info { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--secondary); }
-  .info-tip .info:is(:hover, :focus-visible) { color: var(--working); background: var(--hover); }
-  .info-tip [role=tooltip] {
-    position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 30;
-    width: max-content; max-width: min(260px, 80vw); padding: 6px 9px; border-radius: 6px;
-    background: var(--foreground); color: var(--card); font: 400 12px/1.5 var(--font-sans);
+  @media (forced-colors: active) {
+    .circle[data-checked=true] { border-color: ButtonText; }
+  }
+  .info-tip-trigger { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--secondary); flex: none; }
+  .info-tip-trigger:is(:hover, :focus-visible) { color: var(--working); background: var(--hover); outline: 2px solid var(--ring); outline-offset: 1px; }
+  .info-tip-content {
+    width: max-content; max-width: min(270px, calc(100vw - 24px)); padding: 8px 11px; border-radius: 8px;
+    background: var(--foreground); color: var(--card); border: 0; font: 400 12px/1.55 var(--font-sans);
     white-space: normal; overflow-wrap: anywhere;
   }
   .half-capsule-slot { display: inline-block; width: 58px; height: 32px; flex: none; }

@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export function avatarInitials(name: string) {
   const words = name.match(/[\p{L}\p{N}]+/gu);
@@ -48,25 +49,37 @@ export function CircularCheck({ checked, size = 18 }: { checked: boolean; size?:
 }
 
 export function InfoTip({ label, text }: { label: string; text: string }) {
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('keydown', dismiss);
-    return () => document.removeEventListener('keydown', dismiss);
-  }, [open]);
-  return <span className="info-tip" onMouseEnter={() => setOpen(true)}
-    onMouseLeave={event => { if (!event.currentTarget.matches(':focus-within')) setOpen(false); }}>
-    <button type="button" className="info" aria-label={label} aria-describedby={id}
-      onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onClick={() => setOpen(true)}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
-        strokeLinecap="round" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.5" /><path d="M8 7.5v4M8 4.5v.2" />
-      </svg>
-    </button>
-    <span id={id} role="tooltip" hidden={!open}>{text}</span>
-  </span>;
+  const [state, setState] = useState<'hover' | 'pinned'>();
+  const timer = useRef<number>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  useEffect(() => cancel, []);
+  const leave = () => {
+    cancel();
+    timer.current = window.setTimeout(() => setState(prev => prev === 'hover' ? undefined : prev), 180);
+  };
+  return <Popover open={!!state} onOpenChange={open => {
+    cancel();
+    setState(open ? 'pinned' : undefined);
+  }}>
+    <PopoverTrigger asChild>
+      <button type="button" className="info-tip-trigger" aria-label={label}
+        onClick={event => { if (state === 'hover') { event.preventDefault(); setState('pinned'); } }}
+        onPointerEnter={event => {
+          cancel();
+          if (event.pointerType === 'mouse') timer.current = window.setTimeout(() => setState(prev => prev ?? 'hover'), 200);
+        }}
+        onPointerLeave={leave}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+          strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" /><path d="M8 7.5v4M8 4.5v.2" />
+        </svg>
+      </button>
+    </PopoverTrigger>
+    <PopoverContent aria-label={label} collisionPadding={12} className="info-tip-content"
+      onEscapeKeyDown={event => { event.stopPropagation(); setState(undefined); }}
+      onInteractOutside={() => setState(undefined)}
+      onPointerEnter={cancel} onPointerLeave={leave}
+      onOpenAutoFocus={event => event.preventDefault()}
+      onCloseAutoFocus={event => event.preventDefault()}>{text}</PopoverContent>
+  </Popover>;
 }

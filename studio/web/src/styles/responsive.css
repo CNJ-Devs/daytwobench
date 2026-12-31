@@ -140,9 +140,14 @@
   }
   @media (max-width: 455px) {
     .language-switch[data-slot=select-trigger] { width: 84px; padding-inline: 7px; }
+    .nav-tabs { gap: 4px; width: 100%; justify-content: space-between; }
+    .nav-tabs [role=tab] { gap: 4px; padding-inline: 2px; font-size: 12.5px; min-width: 0; }
+    .nav-tabs [role=tab] > svg { width: 14px; height: 14px; }
   }
   @media (max-width: 405px) {
-    .nav-tabs [role=tab] { padding-inline: 2px; font-size: 12px; }
+    .nav-tabs [role=tab] { padding-inline: 2px; font-size: 11.5px; gap: 3px; }
+    .nav-tabs [role=tab]:focus-visible::before { inset-inline: -1px; }
+    .nav-tabs [role=tab] > svg { width: 13px; height: 13px; }
     .arm-table .arm-name { gap: 7px; }
     .arm-table .arm-name label { gap: 6px; }
     .arm-table .ready { font-size: 12px; }
