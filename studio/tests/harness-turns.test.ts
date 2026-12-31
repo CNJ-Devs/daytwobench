@@ -35,6 +35,16 @@ describe('external agent transport', () => {
     expect(value).toMatchObject({ ok: true, finalMessage: 'Done', threadId: 'session1', transportInterrupted: false });
     expect(invoke).toHaveBeenCalledTimes(4);
   });
+  it.each(['request timed out', 'Native API state operation timed out'])('backs off after %s', async message => {
+    const invoke = vi.spyOn(docker, 'runDockerTurn')
+      .mockRejectedValueOnce(new Error(message))
+      .mockImplementationOnce(async (_opts, _ctx, send) => { emit(send, terminal); return result; });
+    const wait = vi.fn(async () => {});
+    const turn = await withBackoffPolicy({ wait, random: () => 0.5 }, () => retryTurn(run, options));
+    expect(turn.ok).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(wait.mock.calls).toEqual([[5000, undefined]]);
+  });
   it.each([401, 403, 404])('never retries a provider rejection (%i)', async status => {
     const invoke = vi.spyOn(docker, 'runDockerTurn').mockResolvedValue({ ...result, status, exitCode: 1 });
     await expect(retryTurn(run, options)).rejects.toThrow('HTTP ' + status);

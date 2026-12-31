@@ -79,9 +79,14 @@ const disconnected = new RegExp(alternatives(
   new RegExp('\\b(?:' + socketCodes.source + ')\\b'),
   /Codex (?:stdio disconnected|exited before turn completion|closed the thread unexpectedly)/,
   /connection (?:reset|closed)|socket hang up|stream (?:closed|disconnected)/,
+  /request timed out|operation timed out/,
   /empty (?:response|reply)|network (?:error|failure)|fetch failed|temporarily unavailable/,
 ), 'i');
 const http = (status?: number) => status === 429 || !!status && status >= 500 && status < 600;
+export function isTransportFailure(detail: string, code?: string, status = responseStatus(detail)): boolean {
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 && status !== 429) return false;
+  return disconnected.test(detail) || transportCode.test(code ?? '') || http(status);
+}
 function problem(value: unknown, turn?: TurnResult) {
   if (turn && (turn.cancelled || turn.timedOut || turn.ok && turn.finalMessage?.trim())) return;
   const reason = turn?.errors?.join(' ') ?? (value instanceof Error ? value.message : '');
@@ -89,16 +94,15 @@ function problem(value: unknown, turn?: TurnResult) {
   const status = turn?.status ?? (value as ModelRequestError)?.status ?? (code || undefined);
   const retryAfterSec = turn?.retryAfterSec ?? (value as ModelRequestError)?.retryAfterSec;
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600) {
-    // Blind decisions retry inside the model runner, before the stage sees
-    // their errors. Preserve only the quota classification across that boundary.
+    // A depleted quota cannot recover through transport backoff.
     const quota = status === 429 &&
       providerLimitReason([reason, (value as NodeJS.ErrnoException)?.code].join(' '), false, status) === 'quota_exhausted';
     return { status, retry: http(status) && !quota, retryAfterSec, quota };
   }
   if (value instanceof ModelRequestError && !value.interrupted) return;
   if (turn && (turn.transportInterrupted ?? (!turn.finalMessage?.trim() && !reason.trim())) ||
-    value instanceof ModelRequestError && value.interrupted || disconnected.test(reason) ||
-    disconnected.test(String((value as NodeJS.ErrnoException)?.code ?? ''))) return { retry: true };
+    value instanceof ModelRequestError && value.interrupted ||
+    isTransportFailure(reason, (value as NodeJS.ErrnoException)?.code, status)) return { retry: true };
 }
 export async function retryTurn(runner: TurnRunner, opts: TurnOptions,
   onInterrupted?: (result: TurnResult) => void, remaining?: () => number): Promise<TurnResult> {

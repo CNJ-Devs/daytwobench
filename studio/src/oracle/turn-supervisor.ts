@@ -1,4 +1,5 @@
 import { fromMarkdown } from '../core/parsers.js';
+import { isTransportFailure, ModelRequestError, providerLimitReason } from '../core/backoff.js';
 import { offlineGit } from '../core/git.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { responseSchema, blindIdentities } from '../core/structured-output.js';
 import { redactSecrets } from '../core/codex-home.js';
-import { codexHarness, type TurnRunner } from '../core/harness.js';
+import { codexHarness, type TurnOptions, type TurnRunner } from '../core/harness.js';
 import type { Profile } from '../core/profiles.js';
 import { checkedDirectory, writeLocalFile } from '../core/safe-files.js';
 import { BUILTIN_ARM_IDS, emptyUsage, TokenUsageSchema, type TokenUsage } from '../core/types.js';
@@ -274,11 +275,29 @@ interface BlindOptions {
   runner?: TurnRunner;
 }
 
+type BlindFailure = 'aborted' | 'timed_out' | 'quota_exhausted' | 'rate_limited' | 'transport';
+
+type BlindDecision = { value?: unknown; usage: TokenUsage; failure?: BlindFailure };
+
+const failureMessages = {
+  quota_exhausted: 'HTTP 429. Provider quota exhausted.',
+  rate_limited: 'HTTP 429. Provider rate limit reached.',
+  timed_out: 'Turn supervisor request timed out.',
+  transport: 'Turn supervisor transport failed.',
+} satisfies Record<Exclude<BlindFailure, 'aborted'>, string>;
+
 // Both services use a fresh empty cwd outside the run tree. The CLI reads the schema separately.
 export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile['router'], 'model' | 'reasoningEffort'>,
   schema: object, prompt: string, abortSignal?: AbortSignal,
-  onUsage?: SupervisorInput['onInterruptedUsage']): Promise<{ value?: unknown; usage: TokenUsage }> {
+  onUsage?: SupervisorInput['onInterruptedUsage']): Promise<BlindDecision> {
   let usage = emptyUsage();
+  function failed(detail: string, status?: number, code?: string, interrupted?: boolean): BlindDecision {
+    const limit = providerLimitReason([detail, code].join(' '), false, status);
+    if (limit) return { usage, failure: limit };
+    if (interrupted || isTransportFailure(detail, code, status) || /Model transport retries exhausted/i.test(detail))
+      return { usage, failure: 'transport' };
+    return { usage };
+  }
   let schemaDir: string | undefined;
   let cwd: string | undefined;
   try {
@@ -289,7 +308,7 @@ export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile
     writeLocalFile(outputSchemaPath, JSON.stringify(schema), false);
     cwd = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'd2b-decision-'));
     let usedTool = false;
-    const result = await (opts.runner ?? codexHarness.runTurn)({
+    const options: TurnOptions = {
       codexHome: opts.codexHome,
       cwd,
       model: profile.model,
@@ -312,12 +331,27 @@ export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile
         if (item && typeof item === 'object' && 'type' in item &&
             !['reasoning', 'agent_message', 'error'].includes(String(item.type))) usedTool = true;
       },
-    });
+    };
+    let result;
+    try {
+      result = await (opts.runner ?? codexHarness.runTurn)(options);
+    } catch (error) {
+      if (abortSignal?.aborted) return { usage, failure: 'aborted' };
+      if (usedTool || !(error instanceof Error)) return { usage };
+      if (error.name === 'TimeoutError') return { usage, failure: 'timed_out' };
+      const { code, status } = error as { code?: unknown; status?: number };
+      return failed(error.message, status, typeof code === 'string' ? code : undefined,
+        error instanceof ModelRequestError && error.interrupted);
+    }
     usage = TokenUsageSchema.parse(result.usage);
-    if (!result.ok || result.exitCode !== 0 || result.cancelled || result.timedOut || abortSignal?.aborted || usedTool ||
-        result.errors.length || result.commands.length || result.fileChanges.length) return { usage };
+    if (abortSignal?.aborted || result.cancelled) return { usage, failure: 'aborted' };
+    if (result.timedOut) return { usage, failure: 'timed_out' };
+    if (usedTool || result.commands.length || result.fileChanges.length) return { usage };
+    if (!result.ok || result.exitCode !== 0 || result.errors.length || result.transportInterrupted || (result.status ?? 0) >= 400)
+      return failed(result.errors.join(' '), result.status, undefined, result.transportInterrupted);
     return { value: JSON.parse(redactSecrets(result.finalMessage)), usage };
   } catch {
+    if (abortSignal?.aborted) return { usage, failure: 'aborted' };
     // Never forward raw tool errors, prompts or malformed output across the decision boundary.
     return { usage };
   } finally {
@@ -344,6 +378,7 @@ export class TurnSupervisor implements SupervisorBackend {
 
   async classify({ message, cwd, forge, abortSignal, onInvalidUsage, onInterruptedUsage }: SupervisorInput) {
     let consumed: TokenUsage | undefined;
+    let failureError: Error | undefined;
     try {
       abortSignal?.throwIfAborted();
       const anonymize = blindIdentities([...BUILTIN_ARM_IDS, ...this.opts.armIds ?? []]);
@@ -387,8 +422,14 @@ export class TurnSupervisor implements SupervisorBackend {
         'Return only JSON matching the supplied schema.',
         '', JSON.stringify(data),
       ].join('\n');
-      const { value, usage } = await runBlindDecision(this.opts, router, ROUTER_RESPONSE_SCHEMA, prompt, abortSignal, onInterruptedUsage);
+      const { value, usage, failure } = await runBlindDecision(this.opts, router, ROUTER_RESPONSE_SCHEMA, prompt, abortSignal, onInterruptedUsage);
       consumed = usage;
+      abortSignal?.throwIfAborted();
+      if (failure) {
+        failureError = failure === 'aborted' ? new DOMException('The operation was aborted.', 'AbortError')
+          : new Error(failureMessages[failure]);
+        throw failureError;
+      }
       const { intent, question } = classification.parse(value);
       const unanchored = () => resolveHandoff(message, { intent, question: data.message, planBehaviors: [], usage });
       if (typeof question === 'string') {
@@ -413,7 +454,8 @@ export class TurnSupervisor implements SupervisorBackend {
       return { intent, question: data.message, directQuestion, planBehaviors: proposals, usage };
     } catch {
       if (consumed) onInvalidUsage?.(consumed);
-      throw new Error('The turn supervisor could not determine a valid intent.');
+      abortSignal?.throwIfAborted();
+      throw failureError ?? new Error('The turn supervisor could not determine a valid intent.');
     }
   }
 }
