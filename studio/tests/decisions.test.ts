@@ -204,6 +204,21 @@ describe('blind turn supervisor', () => {
       .rejects.toMatchObject({ message: 'HTTP 429. Provider quota exhausted.' });
   });
 
+  it('maps HTTP-adapter TimeoutError to a sanitized timeout without leaking details', async () => {
+    const error = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    await expect(new TurnSupervisor({ ...fake(error), router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'Turn supervisor request timed out.' });
+  });
+
+  it('ignores provider-limit terms inside finalMessage and non-retryable 4xx transport phrases', async () => {
+    const quoted = fake('This repo hit a rate limit and insufficient_quota earlier.', { ok: false, errors: ['bad output'] });
+    await expect(new TurnSupervisor({ ...quoted, router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'The turn supervisor could not determine a valid intent.' });
+    const rejected = fake('', { ok: false, status: 400, errors: ['temporarily unavailable'] });
+    await expect(new TurnSupervisor({ ...rejected, router }).classify({ cwd, message: 'Done' }))
+      .rejects.toMatchObject({ message: 'The turn supervisor could not determine a valid intent.' });
+  });
+
   it('preserves abort reasons before and during classification and charges received usage', async () => {
     const turn = fake('PRIVATE_FAILURE');
     const supervisor = new TurnSupervisor({ ...turn, router });

@@ -294,7 +294,8 @@ export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile
   function failed(detail: string, status?: number, code?: string, interrupted?: boolean): BlindDecision {
     const limit = providerLimitReason([detail, code].join(' '), false, status);
     if (limit) return { usage, failure: limit };
-    if (interrupted || isTransportFailure(detail, code, status)) return { usage, failure: 'transport' };
+    if (interrupted || isTransportFailure(detail, code, status) || /Model transport retries exhausted/i.test(detail))
+      return { usage, failure: 'transport' };
     return { usage };
   }
   let schemaDir: string | undefined;
@@ -337,15 +338,17 @@ export async function runBlindDecision(opts: BlindOptions, profile: Pick<Profile
     } catch (error) {
       if (abortSignal?.aborted) return { usage, failure: 'aborted' };
       if (usedTool || !(error instanceof Error)) return { usage };
-      const { code, status } = error as NodeJS.ErrnoException & { status?: number };
-      return failed(error.message, status, code, error instanceof ModelRequestError && error.interrupted);
+      if (error.name === 'TimeoutError') return { usage, failure: 'timed_out' };
+      const { code, status } = error as { code?: unknown; status?: number };
+      return failed(error.message, status, typeof code === 'string' ? code : undefined,
+        error instanceof ModelRequestError && error.interrupted);
     }
     usage = TokenUsageSchema.parse(result.usage);
     if (abortSignal?.aborted || result.cancelled) return { usage, failure: 'aborted' };
     if (result.timedOut) return { usage, failure: 'timed_out' };
     if (usedTool || result.commands.length || result.fileChanges.length) return { usage };
     if (!result.ok || result.exitCode !== 0 || result.errors.length || result.transportInterrupted || (result.status ?? 0) >= 400)
-      return failed([...result.errors, result.finalMessage].join(' '), result.status, undefined, result.transportInterrupted);
+      return failed(result.errors.join(' '), result.status, undefined, result.transportInterrupted);
     return { value: JSON.parse(redactSecrets(result.finalMessage)), usage };
   } catch {
     if (abortSignal?.aborted) return { usage, failure: 'aborted' };

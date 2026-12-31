@@ -79,11 +79,12 @@ const disconnected = new RegExp(alternatives(
   new RegExp('\\b(?:' + socketCodes.source + ')\\b'),
   /Codex (?:stdio disconnected|exited before turn completion|closed the thread unexpectedly)/,
   /connection (?:reset|closed)|socket hang up|stream (?:closed|disconnected)/,
-  /request timed out|operation timed out|Model transport retries exhausted/,
+  /request timed out|operation timed out/,
   /empty (?:response|reply)|network (?:error|failure)|fetch failed|temporarily unavailable/,
 ), 'i');
 const http = (status?: number) => status === 429 || !!status && status >= 500 && status < 600;
 export function isTransportFailure(detail: string, code?: string, status = responseStatus(detail)): boolean {
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 && status !== 429) return false;
   return disconnected.test(detail) || transportCode.test(code ?? '') || http(status);
 }
 function problem(value: unknown, turn?: TurnResult) {
