@@ -1,6 +1,6 @@
 import { matchesRun } from '@/lib/runs';
-import { useRef, useState } from 'react';
-import { FilePenLine, ListFilter, Medal, Scale } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Cpu, Layers, ListChecks, X, FilePenLine, ListFilter, Medal, Scale } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { clearReportView, navigate, runUrl, send, useAction, useQuery, useResource } from '@/lib/client';
 import type { RunState } from '@/types';
@@ -15,7 +15,8 @@ import { comparisonBoard, idList, type ViewIndex } from '../../../src/grader/vie
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
-import { Checkbox } from './ui/checkbox';
+import { ArmAvatar, CircularCheck, InfoTip } from './AnchorPrimitives';
+import { trackLabel } from '../../../src/core/track-identity';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from './ui/sheet';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 
@@ -68,10 +69,10 @@ export function EditRun({ runId }: { runId: string }) {
   </Sheet>;
 }
 
-export function RunSearch({ value, change }: { value: string; change: (v: string) => void }) {
+export function RunSearch({ value, change, placeholder }: { placeholder?: string; value: string; change: (v: string) => void }) {
   const { t } = useI18n();
   return <label className="run-search"><ListFilter aria-hidden="true" /><Input type="search" value={value}
-    onChange={e => change(e.target.value)} aria-label={t('searchRuns')} placeholder={t('searchRuns')} /></label>;
+    onChange={e => change(e.target.value)} aria-label={t('searchRuns')} placeholder={placeholder ?? t('searchRuns')} /></label>;
 }
 function PairTable({ pairs }: { pairs: Pairing[] }) {
   const { t, num } = useI18n();
@@ -143,8 +144,33 @@ function Ranking({ board: original, compare }: { board: Analysis; compare: boole
   </>;
 }
 
+function filterOptions(all: string, values: string[]) {
+  return [{ value: '*', label: all }, ...Array.from(new Set(values), label => ({ label, value: '=' + label }))];
+}
+
+function useCardScroll(track: string, model: string, query: string, count: number) {
+  const rail = useRef<HTMLDivElement>(null);
+  const [bounds, setBounds] = useState({ start: true, end: true });
+  useLayoutEffect(() => { rail.current!.scrollLeft = 0; }, [track, model, query]);
+  useLayoutEffect(() => {
+    const el = rail.current!;
+    const measure = () => setBounds({ start: el.scrollLeft <= 1, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener('scroll', measure);
+    return () => { observer.disconnect(); el.removeEventListener('scroll', measure); };
+  }, [count, track, model, query]);
+  const step = (direction: number) => {
+    const el = rail.current!;
+    const [first, second] = el.children;
+    if (second) el.scrollBy({ left: direction * (second.getBoundingClientRect().left - first.getBoundingClientRect().left) });
+  };
+  return { rail, bounds, step };
+}
+
 export function RunAnalysis({ runs, compare }: { runs: RunState[]; compare: boolean }) {
-  const { t, runLabel } = useI18n();
+  const { t, date, runLabel } = useI18n();
   const choices = runs.filter(r => r.hasVerdict && ['failed', 'completed'].includes(r.status));
   const [query, setQuery] = useState('');
   const params = useQuery();
@@ -162,7 +188,14 @@ export function RunAnalysis({ runs, compare }: { runs: RunState[]; compare: bool
   const selection = chosen.filter(id => !!byId(id));
   const setChosen = (list: string[]) => navigate({ ...clearReportView, runs: list.length ? list.join(',') : null,
     run: null, against: null, pick: list.length ? null : 'none' }, true);
-  const matching = choices.filter(r => matchesRun(r, query));
+  const [track, setTrack] = useState('*');
+  const [model, setModel] = useState('*');
+  const needle = query.trim().toLocaleLowerCase();
+  const matching = choices.filter(r => (track === '*' || track === '=' + trackLabel(r)) &&
+    (model === '*' || model === '=' + r.config.model) && (!needle || matchesRun(r, query) ||
+      [r.config.model, r.profile?.name, ...r.config.arms, ...Object.values(r.arms).map(a => a.displayName)]
+        .some(value => value?.toLocaleLowerCase().includes(needle))));
+  const { rail, bounds, step } = useCardScroll(track, model, query, matching.length);
   const ready = !invalid && selection.length >= (compare ? 2 : 1);
   const response = useResource<Analysis>(ready ? '/api/aggregate' : undefined, {
     post: { runs: selection, includeView: true },
@@ -170,23 +203,48 @@ export function RunAnalysis({ runs, compare }: { runs: RunState[]; compare: bool
   });
   const pair = !invalid && compare && selection.length === 2;
   return <>
-    <section className="panel run-selection">
-      <div className="panel-heading"><h2>{t('runSelection')} · {selection.length}</h2>
-        <div className="actions">
-          <RunSearch value={query} change={setQuery} />
-          <Button size="sm" variant="outline" disabled={!matching.length || matching.length > 256}
-            onClick={() => setChosen(matching.map(r => r.runId).reverse())}>{t('boardSelectAll')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setChosen([])} disabled={!selection.length}>{t('boardClear')}</Button>
+    <section className="run-selection" aria-label={t('runSelection')}>
+      <div className="report-filter">
+        <Choice label={t('track')} icon={Layers} value={track} onChange={setTrack}
+          options={filterOptions(t('reportTracks'), choices.map(trackLabel))} />
+        <Choice label={t('model')} icon={Cpu} value={model} onChange={setModel}
+          options={filterOptions(t('reportModels'), choices.map(r => r.config.model))} />
+        <div className="candidate-tools">
+          <RunSearch value={query} change={setQuery} placeholder={t('reportSearch')} />
+          <Button size="icon" variant="outline" disabled={!matching.length} aria-label={t('boardSelectAll')} title={t('boardSelectAll')}
+            onClick={() => setChosen(matching.slice(0, 256).map(r => r.runId).reverse())}><ListChecks /></Button>
+          <Button size="icon" variant="outline" onClick={() => setChosen([])} disabled={!selection.length}
+            aria-label={t('boardClear')} title={t('boardClear')}><X /></Button>
         </div>
       </div>
-      <div className="run-list">{matching.map(r => <label key={r.runId} className="select-run">
-        <Checkbox checked={selection.includes(r.runId)} disabled={selection.length >= 256 && !selection.includes(r.runId)}
-          onCheckedChange={checked => setChosen(checked ? [...selection, r.runId] :
-            selection.filter(id => id !== r.runId))} />
-        <span>{runLabel(r)}
-          <small>{[r.config.model, r.profile?.name, r.config.cohortId?.slice(0, 8), ...(r.meta?.tags ?? [])]
-            .filter(Boolean).join(' · ')}</small></span>
-      </label>)}</div>
+      <div className="cards scroller" ref={rail} role="group" aria-label={t('runSelection')}>
+        {!matching.length && <small>{t('noMatchingRuns')}</small>}
+        {matching.map(r => {
+          const checked = selection.includes(r.runId);
+          const name = r.meta?.name || trackLabel(r);
+          const summary = [r.meta?.name && trackLabel(r), r.config.model, r.profile?.name].filter(Boolean).join(' · ');
+          const details = [r.config.cohortId, ...(r.meta?.tags ?? [])].filter(Boolean).join(' · ');
+          return <button type="button" key={r.runId} className="select-run" role="checkbox" aria-checked={checked}
+            title={[runLabel(r), summary, details].filter(Boolean).join(' · ')} disabled={selection.length >= 256 && !checked}
+            onClick={() => setChosen(checked ? selection.filter(id => id !== r.runId) : [...selection, r.runId])}>
+            <span className="card-marks" aria-hidden="true"><ArmAvatar id={r.runId} name={name} /><CircularCheck checked={checked} /></span>
+            <strong>{name}</strong>
+            <small>{summary}</small>
+            {details && <small>{details}</small>}
+            <small>{date(r.createdAt)} · {r.runId.slice(-6)}</small>
+          </button>;
+        })}
+      </div>
+      <div className="selection-meta">
+        <div className="selection-count">{t('reportSelected')}<span className="count" aria-live="polite">{selection.length}</span>
+          <Button size="icon-sm" variant="outline" aria-label={t('reportPrevious')} disabled={bounds.start} onClick={() => step(-1)}><ChevronLeft /></Button>
+          <Button size="icon-sm" variant="outline" aria-label={t('reportNext')} disabled={bounds.end} onClick={() => step(1)}><ChevronRight /></Button>
+        </div>
+        <div className="aggregation">{t('reportAggregation')}
+          <InfoTip label={t('reportAggregation')} text={t('viewMethod')} />
+          <span>{t('reportMethod')}</span>
+        </div>
+      </div>
       {pair && <div className="pair-choice">{selection.map((id, i) => <label key={i} className="record-stack">{t(i ? 'toRun' : 'fromRun')}
         <Choice label={t(i ? 'toRun' : 'fromRun')} value={id}
           options={choices.map(r => ({ label: runLabel(r), value: r.runId }))}
