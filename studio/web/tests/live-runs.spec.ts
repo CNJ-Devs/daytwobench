@@ -116,12 +116,12 @@ test('comparison follows live snapshots through grading and completion', async (
   await page.clock.fastForward(8500);
   await expect(tokens).not.toHaveText(previous!);
   await expect(progress).toHaveText('3 / 3');
-  await expect(page.locator('.page-heading .heading-cluster')).toContainText('Grading');
+  await expect(page.locator('.run-header .heading-cluster')).toContainText('Grading');
   arm.tasks[2].status = 'passed';
   detail.state.status = 'completed';
   detail.canCancel = false;
   await page.clock.fastForward(8500);
-  await expect(page.locator('.page-heading .heading-cluster')).toContainText('Completed');
+  await expect(page.locator('.run-header .heading-cluster')).toContainText('Completed');
   await expect(rows).toHaveCount(2);
   await expect(progress).toHaveText('3 / 3');
 });
@@ -175,7 +175,7 @@ test('an arm finishes between paused snapshots without exposing terminal actions
   await expect(progress).toHaveText('3 / 3');
   await expect(usage).not.toHaveText(previous);
   await expect(rows.last()).toContainText(catalog.en['pause.budget_exceeded']);
-  await expect(page.locator('.page-heading .heading-cluster')).toContainText(catalog.en['status.paused']);
+  await expect(page.locator('.run-header .heading-cluster')).toContainText(catalog.en['status.paused']);
   await expect(page.getByRole('button', { name: catalog.en.reviewStorage })).toHaveCount(0);
   await expect(page.getByRole('button', { name: catalog.en.branchRun })).toHaveCount(0);
   await page.goto('/?tab=evidence&run=current-trial');
@@ -263,9 +263,10 @@ async function header(page: Page, locale: Locale, width: number, retry: boolean)
   const bar = page.locator('.live-actions');
   const action = bar.getByRole('button', { name: label, exact: true });
   await expect(action).toHaveAttribute('title', label);
-  await expect(action.locator('span')).toBeVisible({ visible: width > 320 });
-  await expect(bar.getByRole('button', { name: t.liveNotify })).toBeVisible();
-  expect(await action.evaluate(el => el.nextElementSibling?.getAttribute('aria-label'))).toBe(t.liveNotify);
+  await expect(action.locator('svg')).toBeVisible();
+  await expect(bar.getByRole('button', { name: t.runNotifications })).toBeVisible();
+  await expect(bar.getByRole('button').first()).toHaveAccessibleName(t.runNotifications);
+  expect((await action.boundingBox())!.width).toBeLessThanOrEqual(width === 320 ? 32 : 36);
   await expect(page.locator('.run-operations [aria-pressed]')).toHaveCount(0);
   expect(await bar.evaluate(el => {
     const centers = Array.from(el.children, child => {
@@ -395,3 +396,60 @@ for (const locale of locales) for (const theme of ['system', 'light', 'dark']) {
     }
   });
 }
+
+test('run controls pause after the current task and resume a parked run', async ({ page }) => {
+  const detail = await mockRuns(page);
+  const arm = Object.values(detail.state.arms)[0];
+  detail.state.gateStatus = 'PASS';
+  const bodies: unknown[] = [];
+  await page.route('**/api/runs/current-trial/pause', route => {
+    bodies.push(route.request().postDataJSON());
+    arm.pauseRequested = true;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/runs/current-trial/resume', route => {
+    bodies.push(route.request().postDataJSON());
+    detail.state.status = arm.status = 'running';
+    detail.canCancel = true;
+    return route.fulfill({ status: 202, json: { ok: true } });
+  });
+  await page.goto(mission);
+  await page.getByRole('button', { name: catalog.en.pauseRun }).click();
+  await expect(page.getByRole('button', { name: catalog.en.pausePending })).toBeDisabled();
+  delete arm.pauseRequested;
+  detail.state.status = arm.status = 'paused';
+  detail.state.pauseReason = arm.pauseReason = 'operator';
+  detail.canCancel = false;
+  await page.reload();
+  await page.getByRole('button', { name: catalog.en.resumeRun }).click();
+  await expect(page.getByRole('button', { name: catalog.en.pauseRun })).toBeEnabled();
+  expect(bodies).toEqual([{}, {}]);
+});
+
+test('task ruler scrolls to both bounds and previews can be pinned and dismissed', async ({ page }) => {
+  const { state } = await mockRuns(page);
+  const arm = Object.values(state.arms)[0];
+  arm.tasks = Array.from({ length: 24 }, (_, i) => ({ ...arm.tasks[0], taskId: 'task-' + (i + 1) }));
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.goto(mission);
+  const ruler = page.locator('.task-ruler').first();
+  const tick = ruler.locator('.task-cell').first();
+  const preview = page.locator('.task-preview');
+  await expect(ruler.getByRole('button', { name: catalog.en.earlierTasks })).toBeDisabled();
+  await tick.hover();
+  await preview.hover();
+  await expect(preview).toContainText(catalog.en.taskAttempts);
+  await tick.click();
+  await page.locator('.run-header h1').hover();
+  await expect(preview).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await tick.click();
+  await page.locator('.run-header h1').click();
+  await expect(preview).toBeHidden();
+  await ruler.getByRole('button', { name: catalog.en.laterTasks }).click();
+  await expect(ruler.getByRole('button', { name: catalog.en.earlierTasks })).toBeEnabled();
+  await ruler.locator('.task-cell').last().focus();
+  await expect(ruler.getByRole('button', { name: catalog.en.laterTasks })).toBeDisabled();
+  await layout(page);
+});

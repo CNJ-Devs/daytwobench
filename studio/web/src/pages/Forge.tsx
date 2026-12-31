@@ -1,11 +1,15 @@
 import { trackLabel } from '../../../src/core/track-identity';
 import { useI18n } from '@/i18n';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, ChevronRight, CircleCheck, CircleDot, Clock3, FileDiff, GitBranch, GitCommitHorizontal,
+  Activity, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDot, Clock3, FileDiff, GitBranch, GitCommitHorizontal,
   GitMerge, GitPullRequest, History, MessageSquare, X,
 } from 'lucide-react';
-import { active, href, navigate, runRevision, runUrl, useQuery, useResource } from '@/lib/client';
+import { ArmAvatar, HalfCapsuleReturn } from '@/components/AnchorPrimitives';
+import {
+  active, clearForgeBoard, clearNavSource, hasRunReturnSource, href, navigate, returnToSourceRun,
+  runRevision, runUrl, useQuery, useResource,
+} from '@/lib/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -16,19 +20,72 @@ import { columnLabels } from '../../../src/grader/metric-model.js';
 import type { ForgeComment, ForgeData, Issue, PullRequest, RunState } from '@/types';
 
 const clearSource = { file: null, line: null, sha: null };
-const resetBoard = { ...clearSource, pr: null, issue: null, diff: null, filter: null, task: null };
+const resetBoard = clearForgeBoard;
 const showPR = (n: number) => navigate({ ...clearSource, view: 'prs', issue: null, pr: n, diff: null });
 const showIssue = (n: number) => navigate({ ...clearSource, view: 'issues', filter: null, issue: n, pr: null, diff: null });
 
 export function Forge({ run, runs }: { run: RunState; runs: RunState[] }) {
-  const { t, date, num, statusLabel } = useI18n();
+  const { t, num } = useI18n();
   const query = useQuery();
   const arms = Object.values(run.arms);
-  const labels = columnLabels(arms);
+  // Older board links can select an item on the first arm implicitly.
+  const itemLink = ['pr', 'issue', 'diff', 'file', 'sha', 'view', 'filter'].some(key => query.has(key));
+  if (!query.get('arm') && !itemLink) {
+    const workspaces = [run, ...runs.filter(r => r.runId !== run.runId)].flatMap(r => {
+      const entries = Object.values(r.arms);
+      const names = columnLabels(entries);
+      return entries.map(a => <Workspace key={r.runId + '/' + a.armId} run={r} id={a.armId} name={names.get(a.armId)!} />);
+    });
+    return <div className="page">
+      <div className="page-heading"><div className="heading-cluster"><h1>{t('forge')}</h1>
+        <span className="counter">{num(workspaces.length)}</span></div><RunPicker runs={runs} run={run} /></div>
+      <div className="workspace-grid">{workspaces}</div>
+    </div>;
+  }
   const arm = query.has('arm') ? arms.find(a => a.armId === query.get('arm')) : arms[0];
+  return <Board run={run} runs={runs} arm={arm} labels={columnLabels(arms)} />;
+}
+
+function Workspace({ run, id, name }: { run: RunState; id: string; name: string }) {
+  const { t, num, statusLabel } = useI18n();
+  const ref = useRef<HTMLButtonElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: '300px' });
+    observer.observe(ref.current!);
+    return () => observer.disconnect();
+  }, []);
+  const board = useResource<ForgeData>(visible ? runUrl(run.runId) + '/forge/' + id : undefined,
+    { revision: runRevision(run), interval: active(run) ? 6000 : 0 });
+  const { data } = board;
+  const arm = run.arms[id];
+  const count = (items: { state: string }[], state: string) => num(items.filter(item => item.state === state).length);
+  return <button ref={ref} className="panel workspace-card" type="button"
+    onClick={() => {
+      navigate({ ...resetBoard, ...clearNavSource, run: run.runId, arm: id });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }}>
+    <span className="row"><ArmAvatar id={id} name={name} /><strong>{name}</strong>
+      <Status value={arm.status} pauseReason={arm.pauseReason} /></span>
+    <strong>{trackLabel(run)}</strong><span>{run.meta?.name || run.runId}</span>
+    <span className="workspace-counts">{data ? <>
+      <span><GitPullRequest aria-hidden="true" />{t('prs')}</span>
+      <span>{['open', 'merged', 'closed'].map(state => <span key={state}>{count(data.pullRequests, state)} {statusLabel(state)}</span>)}</span>
+      <span><CircleDot aria-hidden="true" />{t('issues')}</span>
+      <span>{['open', 'closed'].map(state => <span key={state}>{count(data.issues, state)} {statusLabel(state)}</span>)}</span>
+    </> : board.error ? t('missing') : t('spinner')}</span>
+  </button>;
+}
+
+function Board({ run, runs, arm, labels }: {
+  run: RunState; runs: RunState[]; arm?: RunState['arms'][string]; labels: Map<string, string>;
+}) {
+  const { t, date, num, statusLabel } = useI18n();
+  const query = useQuery();
+  const name = run.meta?.name || run.runId;
   const url = arm && runUrl(run.runId) + '/forge/' + arm.armId;
   const board = useResource<ForgeData>(url, { revision: runRevision(run), interval: active(run) ? 6000 : 0 });
-  const view = query.get('view') === 'issues' ? 'issues' : 'prs';
+  const view = (query.get('view') === 'issues' || (!query.has('view') && query.has('issue'))) ? 'issues' : 'prs';
   const data = board.data;
   const prs = [...(data?.pullRequests ?? [])].reverse();
   const filter = ['open', 'closed'].find(status => query.get('filter') === status) ?? 'all';
@@ -36,15 +93,25 @@ export function Forge({ run, runs }: { run: RunState; runs: RunState[] }) {
   const pr = query.has('pr') ? prs.find(p => String(p.number) === query.get('pr')) : prs[0];
   const issue = query.has('issue') ? data?.issues.find(i => String(i.id) === query.get('issue')) : issues[0];
   return <div className="page">
-    <div className="page-heading">
-      <h1>{t('forge')}</h1>
-      <div className="actions">
+    <header className="panel workspace-header">
+      <div className="detail-top">
+        <Button size="icon-sm" variant="ghost" aria-label={t('backToForge')} title={t('backToForge')}
+          onClick={() => navigate({ ...resetBoard, ...clearNavSource, arm: null })}><ArrowLeft /></Button>
+        <h1 title={trackLabel(run)}>{trackLabel(run)}</h1>
+        {arm && <Status value={arm.status} pauseReason={arm.pauseReason} />}
+        {hasRunReturnSource(query) && <HalfCapsuleReturn label={t('returnToRun', { name })} title={name}
+          icon={<Activity size={16} />} onClick={() => returnToSourceRun(run.runId)} />}
+      </div>
+      <div className="repo-meta">
+        {arm && <ArmAvatar id={arm.armId} name={labels.get(arm.armId)!} />}
+        <strong>{arm && labels.get(arm.armId)}</strong><code>{name}</code>
+        {pr && <code><GitBranch size={14} aria-hidden="true" /> {pr.baseBranch}</code>}
         <RunPicker runs={runs} run={run} />
         <div className="arm-picker"><Choice label={t('forgeArm')} value={arm?.armId ?? ''} icon={GitBranch}
-          options={arms.map(a => ({ value: a.armId, label: labels.get(a.armId)! }))}
+          options={Array.from(labels, ([value, label]) => ({ value, label }))}
           onChange={id => navigate({ ...resetBoard, arm: id })} /></div>
       </div>
-    </div>
+    </header>
     {!arm && <ErrorNote message={t('error.armMissing')} />}
     {board.error && <ErrorNote message={board.error} retry={board.refresh} />}
     {board.loading && <Loading />}

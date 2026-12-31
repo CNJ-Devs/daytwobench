@@ -505,3 +505,26 @@ test('renders an unavailable document count for an arm without a merge', async (
   await expect(row.locator('code')).toHaveText('—');
   await expect(row.locator('[data-segment]')).toHaveCount(0);
 });
+
+test('Forge grid, workspace navigation and source-aware return', async ({ page }) => {
+  await page.goto('/?tab=forge');
+  const card = page.locator('.workspace-card').first();
+  await expect(card.locator('.workspace-counts')).toContainText('Open');
+  await audit(page);
+  await card.click();
+  await expect(page.locator('.workspace-header')).toBeVisible();
+  await expect(page.locator('.half-capsule-return')).toHaveCount(0);
+  await button(page, 'Back to Forge').click();
+  await expect(card).toBeVisible();
+  await page.goto(url('live'));
+  const workspace = page.locator('.arm-metrics a').first();
+  const arm = new URL((await workspace.getAttribute('href'))!, page.url()).searchParams.get('arm')!;
+  await workspace.click();
+  await expect(page).toHaveURL(/from=run/);
+  await page.locator('.board-entry').last().click();
+  await button(page, /Unified diff/).click();
+  await page.locator('.half-capsule-return').click();
+  await expect(page).toHaveURL(url('live', arm));
+  await button(page, 'Back to launcher').click();
+  await expect(page.locator('.arm-table')).toBeVisible();
+});

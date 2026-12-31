@@ -5,6 +5,8 @@ import { useI18n } from '@/i18n';
 import { post, runLink, showPage, useAction, useResource } from '@/lib/client';
 import { SettingsSheet } from './LauncherControls';
 import { useReason } from './CatalogActions';
+import type { StudioEvent } from '@/types';
+import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 import { Button } from './ui/button';
 import { Field, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
@@ -60,13 +62,17 @@ export function useLiveActivity() {
     {!!data.pending.length && <span data-count={data.pending.length} />}</span> : null };
 }
 
-export function Notifications({ onBlocked }: { onBlocked: (denied: boolean) => void }) {
-  const { t } = useI18n();
+export function Notifications({ onBlocked, events }: { events: StudioEvent[]; onBlocked: (denied: boolean) => void }) {
+  const { t, apiLabel, clock, num } = useI18n();
   const [enabled, setEnabled] = useState(() => {
     try { return !!window.Notification && Notification.permission === 'granted' && localStorage.getItem('daytwobench-notifications') === 'on'; }
     catch { return false; } // Without a saved opt-in, notifications stay off.
   });
-  if (!window.Notification) return null;
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(-1);
+  const newest = events[0]?.seq;
+  useEffect(() => { if (open && newest !== undefined) setSeen(newest); }, [open, newest]);
+  const unread = events.filter(event => event.seq > seen).length;
   async function toggle() {
     try {
       if (!enabled && await Notification.requestPermission() !== 'granted') { onBlocked(true); return; }
@@ -74,8 +80,22 @@ export function Notifications({ onBlocked }: { onBlocked: (denied: boolean) => v
       setEnabled(!enabled); onBlocked(false);
     } catch { onBlocked(true); }
   }
-  return <Button aria-label={t('liveNotify')} title={t('liveNotify')} aria-pressed={enabled}
-    size="icon-sm" variant="ghost" onClick={() => void toggle()}>{enabled ? <BellRing /> : <Bell />}</Button>;
+  return <Popover open={open} onOpenChange={setOpen}>
+    <span className="bell-wrap"><PopoverTrigger asChild><Button variant="outline" size="icon-sm"
+      title={t('runNotifications')} aria-label={t('runNotifications')} aria-description={t('recentEvents') + ' · ' + num(unread)}>
+      {enabled ? <BellRing /> : <Bell />}
+    </Button></PopoverTrigger>
+      {!!unread && <span className="unread" aria-hidden="true"><span>{num(unread)}</span></span>}
+    </span>
+    <PopoverContent align="end" collisionPadding={12} className="run-notices" aria-label={t('runNotifications')}>
+      <strong>{t('recentEvents')} · {num(events.length)}</strong>
+      {window.Notification && <Button variant="outline" aria-pressed={enabled} onClick={() => void toggle()}>
+        {enabled ? <BellRing /> : <Bell />}{t('liveNotify')}</Button>}
+      {!events.length && <p>{t('noEvents')}</p>}
+      {events.map(event => <p key={event.seq}><time>{clock(event.ts)}</time> {apiLabel(event.type)}
+        <br />{[event.armId, event.taskId].filter(Boolean).join(' · ')}</p>)}
+    </PopoverContent>
+  </Popover>;
 }
 
 export function ConfirmRunAction({ name, busy, confirm, ...current }: RunAction & {
@@ -93,7 +113,7 @@ export function ConfirmRunAction({ name, busy, confirm, ...current }: RunAction 
       {arm ? <Button size="icon-xs" variant="ghost" disabled={busy} title={label} aria-label={label}>
         {retry ? <RotateCw /> : <Square />}
       </Button> : <Button variant="outline" disabled={busy} title={label} aria-label={label}>
-        {retry ? <RotateCw aria-hidden="true" /> : <Square aria-hidden="true" />}<span>{label}</span>
+        {retry ? <RotateCw aria-hidden="true" /> : <Square aria-hidden="true" />}
       </Button>}
     </AlertDialogTrigger>
     <AlertDialogContent><AlertDialogHeader>
