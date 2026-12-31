@@ -112,7 +112,8 @@ lines.on('line', line => {
       send({ id: 'owner-schema', method: 'item/tool/requestUserInput', params: {
         ...scope, itemId: 'ask-schema', isBlocking: true,
         questions: [
-          { id: 'omitted-secret', question: 'Which environment?', header: 'Environment', options: [{ label: 'Prod', description: 'Production' }] },
+          { id: 'omitted-secret', question: '  Which environment?  ', header: 'Environment', options: [{ label: 'Prod', description: 'Production' }] },
+          { id: 'null-secret', question: 'Confirm region?', isSecret: null },
           { id: 'redundant-colon', question: 'Scope: which files should change?', header: 'Scope' },
           { id: 'redundant-bracket', question: '[Budget]\nWhat is the cap?', header: 'Budget' },
           { id: 'word-boundary', question: 'Authentication method?', header: 'Auth' },
@@ -664,12 +665,13 @@ it('bounds early app-server notifications queued before turn acknowledgement', a
   expect(res.elapsedMs).toBeLessThan(2000);
 });
 
-it('defaults omitted isSecret to false and formats non-redundant headers cleanly', async () => {
+it('defaults omitted or null isSecret to false and formats non-redundant headers cleanly', async () => {
   const ask = vi.fn().mockResolvedValue('OK');
   const result = await run('schema-fields', { onUserInput: ask });
   expect(result.exitCode).toBe(0);
   expect(ask.mock.calls.map(([text]) => text)).toEqual([
     '[Environment]\nWhich environment?\n- Prod (Production)',
+    'Confirm region?',
     'Scope: which files should change?',
     '[Budget]\nWhat is the cap?',
     '[Auth]\nAuthentication method?',
@@ -704,13 +706,20 @@ describe('app-server handshake probe and transport negotiation', () => {
     return file;
   }
 
-  it('passes a zero-token initialize/initialized handshake without sending thread/start or turn/start', async () => {
+  it('passes a zero-token initialize/initialized handshake without sending thread/start, turn/start, or credentials', async () => {
     const traceFile = path.join(root, 'probe-trace.jsonl');
     const mockCli = writeResponder(path.join(root, 'mock-codex'), String.raw`
 const fs = require('node:fs');
+const path = require('node:path');
 const { createInterface } = require('node:readline');
 const trace = msg => fs.appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(msg) + '\n');
-trace({ argv: process.argv.slice(2), codexHome: process.env.CODEX_HOME });
+const home = process.env.CODEX_HOME;
+trace({
+  argv: process.argv.slice(2),
+  codexHome: home,
+  hasAuthLink: Boolean(home && fs.lstatSync(path.join(home, 'auth.json'), { throwIfNoEntry: false })),
+  config: home ? fs.readFileSync(path.join(home, 'config.toml'), 'utf8') : '',
+});
 const lines = createInterface({ input: process.stdin });
 lines.on('line', line => {
   const msg = JSON.parse(line);
@@ -730,6 +739,9 @@ lines.on('line', line => {
       '-c', 'approval_policy="never"',
       '-c', 'features.skip_host_skill_discovery=true',
     ]);
+    expect(frames[0].hasAuthLink).toBe(false);
+    expect(frames[0].config).not.toContain('model_providers');
+    expect(frames[1]).toMatchObject({ method: 'initialize', params: { clientInfo: { name: 'daytwobench_studio' } } });
     expect(frames.slice(1).map(f => f.method)).toEqual(['initialize', 'initialized']);
     expect(frames.some(f => f.method === 'thread/start' || f.method === 'turn/start')).toBe(false);
     expect(fs.existsSync(frames[0].codexHome)).toBe(false);
@@ -739,6 +751,7 @@ lines.on('line', line => {
     ['rpc error', `require('node:readline').createInterface({ input: process.stdin }).on('line', () => console.log(JSON.stringify({ id: 1, error: { code: -32601, message: 'unsupported' } })));`],
     ['unsupported exit', `process.exit(2);`],
     ['invalid json', `console.log('not-json');`],
+    ['garbage before valid response', `require('node:readline').createInterface({ input: process.stdin }).on('line', () => { process.stdout.write('garbage\\n' + JSON.stringify({ id: 1, result: { userAgent: 'mock' } }) + '\\n'); });`],
     ['non-object result', `require('node:readline').createInterface({ input: process.stdin }).on('line', () => console.log(JSON.stringify({ id: 1, result: 'ok' })));`],
     ['timeout', `process.stdin.resume(); setInterval(() => {}, 1000);`],
   ])('returns unavailable on %s', async (_, body) => {
@@ -849,26 +862,61 @@ setInterval(() => {}, 1000);
     expect(await ensureAgentTransport(dataRoot, { probe: swapProbe, binary, sessionFiles: getSessions })).toBe('exec');
     expect(fs.readFileSync(transportFile, 'utf8')).toBe(beforeAbort);
 
-    // Preserves extra probe-models keys (router/owner/alternateRouter) when updating same fingerprint.
+    // Preserves full-turn negative verdicts from probe-models under the same fingerprint.
     fp = 'fp-v6';
-    fs.writeFileSync(transportFile, JSON.stringify({
+    const negativeRecord = {
       native: { status: 'timeout', elapsedMs: 8650 },
       router: { status: 'passed' },
       owner: { status: 'passed' },
       alternateRouter: { status: 'passed' },
       personalSessionsAdded: 0,
       fingerprint: 'fp-v6',
-    }));
+    };
+    fs.writeFileSync(transportFile, JSON.stringify(negativeRecord));
     const recoverProbe = vi.fn(async () => ({ status: 'passed' as const, elapsedMs: 22 }));
+    expect(await ensureAgentTransport(dataRoot, { probe: recoverProbe, binary, sessionFiles: getSessions })).toBe('exec');
+    expect(recoverProbe).not.toHaveBeenCalled();
+    expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toEqual(negativeRecord);
+
+    // Re-probes cleanly when fingerprint changes after a negative probe-models verdict.
+    fp = 'fp-v7';
     expect(await ensureAgentTransport(dataRoot, { probe: recoverProbe, binary, sessionFiles: getSessions })).toBe('app-server');
+    expect(recoverProbe).toHaveBeenCalledOnce();
     expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toMatchObject({
       native: { status: 'passed', elapsedMs: 22 },
+      personalSessionsAdded: 0,
+      fingerprint: 'fp-v7',
+    });
+
+    // Preserves sibling keys when updating a partial same-fingerprint record without native.status.
+    fp = 'fp-v8';
+    fs.writeFileSync(transportFile, JSON.stringify({
+      router: { status: 'passed' },
+      owner: { status: 'passed' },
+      alternateRouter: { status: 'passed' },
+      fingerprint: 'fp-v8',
+    }));
+    const partialProbe = vi.fn(async () => ({ status: 'passed' as const, elapsedMs: 14 }));
+    expect(await ensureAgentTransport(dataRoot, { probe: partialProbe, binary, sessionFiles: getSessions })).toBe('app-server');
+    expect(JSON.parse(fs.readFileSync(transportFile, 'utf8'))).toMatchObject({
+      native: { status: 'passed', elapsedMs: 14 },
       router: { status: 'passed' },
       owner: { status: 'passed' },
       alternateRouter: { status: 'passed' },
       personalSessionsAdded: 0,
-      fingerprint: 'fp-v6',
+      fingerprint: 'fp-v8',
     });
+
+    // Degrades safely to exec (without throwing) when sessionFiles throws EACCES/ENOENT.
+    fp = 'fp-v9';
+    const throwingSessions = () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }); };
+    expect(await ensureAgentTransport(dataRoot, { probe: partialProbe, binary, sessionFiles: throwingSessions })).toBe('exec');
+    let sessionCalls = 0;
+    const afterThrowsSessions = () => {
+      if (sessionCalls++ > 0) throw Object.assign(new Error('disappeared'), { code: 'ENOENT' });
+      return new Set<string>();
+    };
+    expect(await ensureAgentTransport(dataRoot, { probe: partialProbe, binary, sessionFiles: afterThrowsSessions })).toBe('exec');
   });
 
   it('auto-negotiates app-server on launch and preserves recorded transport on existing runs across retry, resume, and branch', async () => {
@@ -906,9 +954,14 @@ lines.on('line', line => {
 `);
     vi.stubEnv('PATH', binDir + path.delimiter + process.env.PATH);
     try {
-      // Foreground launch path auto-negotiates app-server before synchronous createRun.
+      // Dry-run planRun must not spawn a transport probe or write transport.json.
       const realStudio = new BenchOrchestrator(studioDir);
       expect(agentTransport(studioDir)).toBe('exec');
+      await realStudio.planRun(runInput);
+      expect(fs.existsSync(path.join(studioDir, '.local', 'transport.json'))).toBe(false);
+      expect(agentTransport(studioDir)).toBe('exec');
+
+      // Foreground launch path auto-negotiates app-server before synchronous createRun.
       await realStudio.checkLaunchTools(runInput);
       expect(agentTransport(studioDir)).toBe('app-server');
       const launched = realStudio.createRun(runInput);

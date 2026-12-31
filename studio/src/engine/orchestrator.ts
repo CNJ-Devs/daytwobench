@@ -121,13 +121,13 @@ export class BenchOrchestrator {
     }
   }
 
-  public async checkLaunchTools(input: RunInput, signal?: AbortSignal) {
+  public async checkLaunchTools(input: RunInput, signal?: AbortSignal, negotiate = true) {
     signal?.throwIfAborted();
     const config = RunConfigSchema.parse(input);
     if (input.expectedRevisions) checkReviewedCatalog(this, input, reviewCatalog(this));
     const extensions = this.workflows.list();
     await checkWorkflowTools(this.studioRoot, config.arms.map(id => getAdapter(id, extensions)), config.isolationMode, true, signal);
-    await this.negotiateTransport(config, signal);
+    if (negotiate) await this.negotiateTransport(config, signal);
   }
 
   private prepareRun(input: RunInput) {
@@ -151,7 +151,7 @@ export class BenchOrchestrator {
   }
 
   public async planRun(input: RunInput) {
-    await this.checkLaunchTools(input);
+    await this.checkLaunchTools(input, undefined, false);
     const { config, profile, trackDir, manifest, trackDigest, seedIdentity } = this.prepareRun(input);
     const pins = { ...catalogPins(reviewCatalog(this), config), profile, seedIdentity };
     checkRevisions(input, pins);

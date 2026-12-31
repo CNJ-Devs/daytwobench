@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { probeAppServerHandshake } from './app-server.js';
+import type { probeAppServerHandshake } from './app-server.js';
 import { hostBinary } from './host-requirements.js';
 import { isRecord } from './input.js';
 import { sessionFiles } from './probe-files.js';
@@ -105,9 +105,8 @@ export async function ensureAgentTransport(
 
   const existing = readTransportRecord(root);
   const existingNative = existing && isRecord(existing.native) ? existing.native : undefined;
-  if (existing?.fingerprint === initialFingerprint && existing.personalSessionsAdded === 0 &&
-      (existingNative?.status === 'passed' || existingNative?.status === 'unavailable')) {
-    return existingNative.status === 'passed' ? 'app-server' : 'exec';
+  if (existing?.fingerprint === initialFingerprint && typeof existingNative?.status === 'string') {
+    return existingNative.status === 'passed' && existing.personalSessionsAdded === 0 ? 'app-server' : 'exec';
   }
 
   const key = canonicalPath(root);
@@ -115,7 +114,6 @@ export async function ensureAgentTransport(
   if (entry?.controller.signal.aborted) entry = undefined;
   if (!entry) {
     const controller = new AbortController();
-    const runProbe = opts.probe ?? probeAppServerHandshake;
     const getSessions = opts.sessionFiles ?? sessionFiles;
     const created: InflightProbe = {
       controller,
@@ -124,9 +122,15 @@ export async function ensureAgentTransport(
         if (controller.signal.aborted) {
           throw controller.signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
         }
-        const before = getSessions();
+        let before: Set<string>;
+        try {
+          before = getSessions();
+        } catch {
+          return 'exec';
+        }
         let result: { status: 'passed' | 'unavailable'; elapsedMs: number };
         try {
+          const runProbe = opts.probe ?? (await import('./app-server.js')).probeAppServerHandshake;
           result = await runProbe(binary.file, { abortSignal: controller.signal });
         } catch (error) {
           if (controller.signal.aborted) throw error;
@@ -135,7 +139,12 @@ export async function ensureAgentTransport(
         if (controller.signal.aborted) {
           throw controller.signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
         }
-        const after = getSessions();
+        let after: Set<string>;
+        try {
+          after = getSessions();
+        } catch {
+          return 'exec';
+        }
         const personalSessionsAdded = [...after].filter(name => !before.has(name)).length;
         const finalFingerprint = getBinary()?.fingerprint;
         if (!finalFingerprint || finalFingerprint !== initialFingerprint) return 'exec';

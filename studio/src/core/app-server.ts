@@ -69,19 +69,20 @@ const userInput = z.object({
   threadId: id, turnId: id, isBlocking: z.boolean().default(true),
   questions: z.array(z.object({
     id, header: z.string().nullish(), question: z.string().refine(text => text.trim().length > 0),
-    isSecret: z.literal(false).default(false),
+    isSecret: z.literal(false).nullish().transform(v => v ?? false),
     options: z.array(z.object({ label: id, description: z.string() })).nullish(),
   })).nonempty().refine(qs => new Set(qs.map(q => q.id)).size === qs.length),
 });
 
 function formatUserInputQuestion(question: string, header?: string | null, options?: { label: string; description: string }[] | null) {
+  const trimmedQuestion = question.trim();
   const trimmedHeader = header?.trim();
-  const lowerQuestion = question.trim().toLowerCase();
+  const lowerQuestion = trimmedQuestion.toLowerCase();
   const lowerHeader = trimmedHeader?.toLowerCase();
   const hasPrefix = (prefix: string) =>
     lowerQuestion.startsWith(prefix) && (lowerQuestion.length === prefix.length || !/[a-z0-9]/i.test(lowerQuestion[prefix.length]));
   const redundant = !lowerHeader || hasPrefix(lowerHeader) || hasPrefix(`[${lowerHeader}]`);
-  const body = redundant ? question : `[${trimmedHeader}]\n${question}`;
+  const body = redundant ? trimmedQuestion : `[${trimmedHeader}]\n${trimmedQuestion}`;
   const choices = options?.map(o => `- ${o.label} (${o.description})`) ?? [];
   return [body, ...choices].join('\n');
 }
@@ -613,10 +614,12 @@ export async function probeAppServerHandshake(
 
   const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'd2b-app-server-probe-'));
   const codexHome = path.join(tmpDir, '.codex-home');
+  const emptySource = path.join(tmpDir, '.empty-source');
   try {
     let env: NodeJS.ProcessEnv;
     try {
-      createIsolatedCodexHome({ targetDir: codexHome, model: DEFAULT_MODEL_ID, reasoningEffort: 'low' });
+      fs.mkdirSync(emptySource, { mode: 0o700 });
+      createIsolatedCodexHome({ targetDir: codexHome, sourceCodexHome: emptySource, model: DEFAULT_MODEL_ID, reasoningEffort: 'low' });
       env = codexProcessEnv(codexHome);
     } catch {
       return { status: 'unavailable', elapsedMs: elapsed() };
@@ -714,7 +717,7 @@ export async function probeAppServerHandshake(
       }, timeoutMs);
 
       function handleLine(line: string) {
-        if (settled || passed || aborted || !line.trim()) return;
+        if (settled || passed || aborted || stopping !== 'none' || !line.trim()) return;
         let raw: unknown;
         try { raw = JSON.parse(line); }
         catch { forceStop(); return; }
@@ -738,7 +741,7 @@ export async function probeAppServerHandshake(
 
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
-        if (settled || passed || aborted) return;
+        if (settled || passed || aborted || stopping !== 'none') return;
         const parts = chunk.split('\n');
         for (const [index, part] of parts.entries()) {
           pendingLineBytes += Buffer.byteLength(part);
@@ -758,7 +761,7 @@ export async function probeAppServerHandshake(
         }
       });
       child.stdout.on('end', () => {
-        if (pendingLine) {
+        if (pendingLine && stopping === 'none') {
           const line = pendingLine.replace(/\r$/, '');
           pendingLine = '';
           pendingLineBytes = 0;
@@ -783,12 +786,16 @@ export async function probeAppServerHandshake(
         return;
       }
       opts.abortSignal?.addEventListener('abort', onAbort, { once: true });
+      if (opts.abortSignal?.aborted) {
+        onAbort();
+        return;
+      }
       try {
         child.stdin.write(JSON.stringify({
           id: 1,
           method: 'initialize',
           params: {
-            clientInfo: { name: 'daytwobench-studio', title: null, version: studioVersion },
+            clientInfo: { name: 'daytwobench_studio', title: null, version: studioVersion },
             capabilities: { experimentalApi: true, requestAttestation: false },
           },
         }) + '\n');
