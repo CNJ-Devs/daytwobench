@@ -49,11 +49,8 @@ test('TrialLaunch omits judgeReasoningEffort even when an explicit judgeModel is
 
   await page.goto(base);
   await expect(page.locator('#model')).toHaveText('High Only Judge');
-  // Open Collaborative Comprehension settings and pick an explicit judgeModel (followJudge === false).
-  await page.getByRole('button', { name: t.handoffSettings }).click();
   await page.locator('#judgeModel').click();
   await page.getByRole('option', { name: 'High Only Judge' }).click();
-  await page.getByRole('button', { name: 'Close' }).click();
 
   await button(page, t.repeatTrials).click();
   await button(page, t.suitePreview).click();

@@ -87,13 +87,12 @@ export function useRunFilters() {
   ];
   const status = options.find(option => option.value === query.get('runStatus'))?.value ?? 'all';
   const search = query.get('runSearch') ?? '';
-  const controls = <div className="run-filters">
-    <Choice label={t('status')} value={status} options={options}
-      onChange={value => navigate({ runStatus: value === 'all' ? null : value }, true)} />
-    <Input type="search" aria-label={t('findRun')} placeholder={t('findRun')} value={search}
-      onChange={event => navigate({ runSearch: event.target.value }, true)} />
-  </div>;
-  return { status, search, controls };
+  const statusControl = <Choice label={t('status')} value={status} options={options}
+      onChange={value => navigate({ runStatus: value === 'all' ? null : value }, true)} />;
+  const searchControl = <Input type="search" aria-label={t('findRun')} placeholder={t('findRun')} value={search}
+      onChange={event => navigate({ runSearch: event.target.value }, true)} />;
+  const controls = <div className="run-filters">{statusControl}{searchControl}</div>;
+  return { status, search, controls, statusControl, searchControl };
 }
 
 export const RunPicker = memo(function RunPicker({ runs, run, filterable = false }: { runs: RunState[]; run?: RunState; filterable?: boolean }) {

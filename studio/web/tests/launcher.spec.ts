@@ -125,7 +125,7 @@ pagedCatalog('a local tool binding refreshes offline readiness, preserves draft 
   await page.goto(base);
   await button(page, 'Next page · Workflow arms').click();
   const checkbox = page.locator('#arm-schema-review');
-  const row = page.getByRole('row').filter({ has: checkbox });
+  const row = page.locator('.rail-card').filter({ has: checkbox });
   await expect(checkbox).toBeDisabled();
   await row.getByRole('button', { name: 'About Schema review' }).click();
   await expect(page.getByText(/Bind the required folders/)).toContainText('schema-cli');
@@ -239,7 +239,7 @@ test('a folder upload registers a localized evaluation set, including when the i
   fs.writeFileSync(manifest, JSON.stringify(record));
   await page.route('**/api/tracks', route => route.fulfill({ json: { tracks: [] } }), { times: 1 });
   await page.goto(base);
-  await expect(page.locator('#track')).toBeDisabled();
+  await expect(page.locator('.task-panel .expand')).toBeDisabled();
   await button(page, 'Import evaluation set').click();
   await pick(page, '#pack-source', 'Folder');
   const unversioned = path.join(home, 'missing-version');
@@ -266,49 +266,54 @@ test('a folder upload registers a localized evaluation set, including when the i
   await version.fill('0.1.0-rc.1');
   await page.getByLabel('Task 1 title', { exact: true }).fill('First ledger revision');
   await button(page, 'Save changes').click();
+  await page.locator('#track').click();
   await expect(page.locator('.sequence li').first()).toContainText('First ledger revision');
+  await close(page);
   await expect(page.locator('#track')).toContainText('catalog-fixture@0.1.0-rc.1');
   await button(page, 'Edit task sequence').click();
   await expect(version).toHaveValue('0.1.0-rc.1');
   await close(page);
   expect(JSON.parse(fs.readFileSync(manifest, 'utf8')).tasks[0].title).not.toBe('First ledger revision');
+  await page.locator('#track').click();
   await expect(page.locator('.sequence li')).toHaveCount(3);
+  await close(page);
   for (const code of locales) {
     await pick(page, '.language-switch', languageNames[code]);
     await expect(page.locator('#track')).toContainText('Ledger · ' + code);
     await expect(page.locator('#track')).toHaveAccessibleDescription('TypeScript · ' + languageNames[code]);
     await expect(page.locator('#set-subtitle')).toBeVisible();
-    await expect(page.locator('#track')).toHaveAccessibleName(catalog[code].evaluationSet);
+    await expect(page.locator('#track')).toHaveAccessibleName(new RegExp(catalog[code].setDetails));
     await expect(page.locator('.config .disclosure')).toHaveCount(0);
   }
   await check(page, 'localized-set');
-  await page.locator('#track').click();
-  const entry = page.getByRole('option').filter({ hasText: 'Ledger · zh-CN' });
+  const expand = page.locator('.task-panel .expand');
+  await expand.click();
+  const entry = page.getByRole('dialog').locator('.rail-card').filter({ hasText: 'Ledger · zh-CN' });
   await expect(entry.locator('.item-subtitle')).toBeVisible();
   await check(page, 'set-menu');
   await page.keyboard.press('Escape');
-  await expect(page.locator('#track')).toBeFocused();
+  await expect(expand).toBeFocused();
   for (const width of [320, 690, 960, 1440]) {
     await page.setViewportSize({ width, height: 801 });
-    await page.locator('#track').click();
-    const menu = page.getByRole('listbox');
+    await expand.click();
+    const menu = page.getByRole('dialog');
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('option', { selected: true })).toBeFocused();
+    await expect(menu.getByRole('searchbox')).toBeFocused();
     const geometry = await menu.evaluate(async el => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const trigger = document.getElementById('track')!.getBoundingClientRect();
-      const add = document.querySelector('.set-field .control-strip > button:last-child')!.getBoundingClientRect();
+      const trigger = document.querySelector('.task-panel .expand')!.getBoundingClientRect();
+      const add = document.querySelector('.task-panel .rail-actions > button:last-child')!.getBoundingClientRect();
       const bounds = el.getBoundingClientRect();
-      const check = el.querySelector('[aria-selected=true] svg')!.getBoundingClientRect();
+      const check = el.querySelector('[aria-checked=true] svg')!.getBoundingClientRect();
       return { viewport: [innerWidth, innerHeight], bounds: bounds.toJSON(), trigger: trigger.height, add: add.height, offset: Math.abs(trigger.top - add.top),
         width: bounds.width, triggerWidth: trigger.width, overflow: el.scrollWidth - el.clientWidth,
         right: bounds.right - check.right, inside: bounds.x >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight };
     });
     expect(geometry, JSON.stringify(geometry)).toMatchObject({ trigger: 36, add: 36, offset: 0, overflow: 0, inside: true });
-    expect(geometry.width + 1).toBeGreaterThanOrEqual(geometry.triggerWidth);
+    expect(geometry.width).toBe(Math.min(1120, width - (width <= 660 ? 24 : 80)));
     expect(geometry.right).toBeGreaterThanOrEqual(10);
     await page.keyboard.press('Escape');
-    await expect(page.locator('#track')).toBeFocused();
+    await expect(expand).toBeFocused();
   }
 });
 
@@ -336,6 +341,7 @@ sys.stdout.buffer.write(payload.getvalue())
   await expect(sheet(page)).toContainText('ledger.zip');
   await button(page, 'Validate and import').click();
   await expect(page.locator('#track')).toContainText('Packaged ledger');
+  await page.locator('#track').click();
   await expect(page.locator('.sequence li')).toHaveCount(3);
   expect(JSON.parse(fs.readFileSync(path.join(source, 'exam.json'), 'utf8')).trackId).toBe('mini-oracle-ts');
 });
@@ -458,25 +464,19 @@ test('schema fields, virtual PO, test settings and disabled values reach the lau
   await check(page, 'model-parameters');
   await button(page, 'Apply').click();
   await pick(page, '#profileId', 'Off (human replies)');
-  await button(page, 'Configure rework test').click();
-  await pick(page, '#maxReworkRounds', '1');
+  await page.getByRole('radio', { name: '1', exact: true }).click();
   await check(page, 'rework');
-  await close(page);
-  await page.locator('#reworkEnabled').click();
-  await button(page, 'Configure Collaborative Comprehension').click();
+  await page.getByRole('radio', { name: '1', exact: true }).press('ArrowLeft');
   await pick(page, '#judgeModel', 'GPT-6 Luna');
   await check(page, 'handoff');
-  await close(page);
-  await page.locator('#handoffQaEnabled').click();
-  await button(page, 'Configure Collaborative Comprehension').click();
   await expect(page.locator('#judgeModel')).toHaveText('GPT-6 Luna');
-  await close(page);
+  await pick(page, '#judgeModel', 'Off');
   await button(page, 'Start benchmark').click();
   await expect(page).toHaveURL(new RegExp('[?&]tab=live(?:&|$)'));
   expect(posted).toBeDefined();
   expect(posted).toMatchObject({
     model: definition.id, modelParams: { temperature: 0.7, structured: true, mode: 'detailed' }, oracleEnabled: false,
-    reworkEnabled: false, maxReworkRounds: 1, handoffQaEnabled: false, judgeModel: 'gpt-6-luna',
+    reworkEnabled: false, maxReworkRounds: 0, handoffQaEnabled: false, judgeModel: 'gpt-6-luna',
   });
   expect(JSON.stringify(posted)).not.toContain('DEMO_API_KEY');
 });
@@ -535,12 +535,12 @@ test('preflight choices, help popovers, unavailable CLI and saved-run regrading 
   await page.goto(base);
   await expect(page.locator('.cli-notice')).toContainText('npm install -g @openai/codex');
   await expect(button(page, 'Start benchmark')).toBeDisabled();
-  for (const name of ['Runtime', 'Virtual PO', 'Rework test', 'Collaborative Comprehension', 'Evaluation set preflight']) {
+  for (const name of ['Runtime', 'Virtual PO', 'Rework rounds', 'Handoff QA', 'Evaluation set preflight']) {
     const hint = button(page, 'About ' + name);
     await hint.click();
-    await expect(page.locator('.help-content')).toBeVisible();
+    await expect(page.locator('.help-content, .info-tip-content')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('.help-content')).toHaveCount(0);
+    await expect(page.locator('.help-content, .info-tip-content')).toHaveCount(0);
   }
   await button(page, 'About Runtime').hover();
   await expect(page.locator('.help-content')).toContainText('Seatbelt');
@@ -672,7 +672,7 @@ test('manual authoring, validation, discard protection and clipboard fallback wo
 test('the CLI panel copies the exact launch payload, a safe plan and an explicit start command', async ({ page }) => {
   const copied = await captureCopies(page);
   await page.goto(base);
-  await page.locator('#reworkEnabled').click();
+  await page.getByRole('radio', { name: '0', exact: true }).click();
   await pick(page, '#model', 'GPT-6 Luna');
   await button(page, 'Agent & CLI').click();
   await check(page, 'agent-commands');
@@ -693,7 +693,7 @@ test('the CLI panel copies the exact launch payload, a safe plan and an explicit
   expect(message).toContain(planText);
   expect(planText).toContain(" <<'STUDIO_JSON'");
   const config = JSON.parse(planText.split('\n').slice(1, -1).join('\n'));
-  expect(config).toMatchObject({ reworkEnabled: false, maxReworkRounds: 2, model: 'gpt-6-luna', skipGate: false });
+  expect(config).toMatchObject({ reworkEnabled: false, maxReworkRounds: 0, model: 'gpt-6-luna', skipGate: false });
   expect((await page.request.post(base + '/api/runs/plan', { data: config })).ok()).toBeTruthy();
   const start = section('Start from the terminal');
   await start.getByRole('button', { name: 'Copy command' }).click();
@@ -780,14 +780,14 @@ test('an expired shared link cannot silently display the latest run in any works
 
 test('catalog copies can be compared and hidden without replacing the original', async ({ page }) => {
   await page.goto(base);
-  const original = page.locator('tr').filter({ has: page.locator('#arm-agent-default') });
+  const original = page.locator('.rail-card').filter({ has: page.locator('#arm-agent-default') });
   await original.getByRole('button').click();
   await button(page, 'Clone').click();
   await page.locator('#new-copy-id').fill('ui-baseline');
   await check(page, 'workflow-clone');
   await button(page, 'Save as custom').click();
   await expect(page.locator('#arm-ui-baseline')).not.toBeChecked();
-  const copied = page.locator('tr').filter({ has: page.locator('#arm-ui-baseline') });
+  const copied = page.locator('.rail-card').filter({ has: page.locator('#arm-ui-baseline') });
   await copied.getByRole('button').click();
   await button(page, 'Compatibility rules').click();
   await page.locator('#rule-languages').fill('Python');
@@ -1034,7 +1034,7 @@ test('all catalog editors offer agent help and manual entry, and a new set is va
       await expect(page.locator('#task-title-0')).toHaveValue('Count months');
       await button(page, 'Save changes').click();
       await expect(page.locator('#track')).toContainText('Date intervals');
-      await button(page, 'Set details').click();
+      await page.locator('#track').click();
       await expect(modal).toContainText('verifyCommands only');
       await expect(modal).toContainText('ui-days@0.1.0');
       await close(page);
@@ -1079,11 +1079,9 @@ test('selects a harness, separates host detection from Docker readiness, and reg
   await page.locator('#model').click();
   await expect(page.getByRole('option', { name: 'GPT-6.3 Astra', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
-  await button(page, t.handoffSettings).click();
   await page.locator('#judgeModel').click();
   await expect(page.getByRole('option', { name: 'Messages Agent' })).toBeDisabled();
   await page.getByRole('option', { name: 'GPT-6 Luna', exact: true }).click();
-  await close(page);
   await expect(page.getByText(new RegExp(t.compat_agent_only.slice(0, 15)))).toHaveCount(0);
   await expect(button(page, t.runBenchmark)).toBeDisabled();
   await page.setViewportSize({ width: 346, height: 756 });
@@ -1627,7 +1625,7 @@ for (const shrink of [true, false]) test('retains a reviewed workflow across pag
   if (shrink) rows = [current];
   await focusRefresh(page, 'adapters');
   if (shrink) {
-    await expect(page.locator('.workflow-panel tbody tr')).toHaveCount(1);
+    await expect(page.locator('.workflow-panel .rail-card')).toHaveCount(1);
     await expect(page.locator('#wf-displayName')).toHaveValue('Draft survives');
     return;
   }
@@ -1713,8 +1711,7 @@ test('allows managing an incompatible custom set while keeping launch disabled',
     ...custom, verifyCommands: ['echo ok'], tasks: [{ id: 'task-01', title: 'Task', ticket: 'Description' }],
   } }));
   await page.goto(base);
-  await page.locator('#track').click();
-  const option = page.getByRole('option', { name: /Needs repair/ });
+  const option = page.locator('.task-panel').getByRole('radio', { name: /Needs repair/ });
   await expect(option).toBeEnabled({ timeout: 1200 });
   await option.click();
   await expect(button(page, 'Start benchmark')).toBeDisabled();
@@ -1727,8 +1724,7 @@ test('keeps launch disabled while the requested set is absent', async ({ page })
   await page.goto(base + '/?tab=launcher&track=awaiting-import');
   await expect(page.locator('#model')).toBeEnabled();
   await expect(button(page, catalog.en.runBenchmark)).toBeDisabled();
-  await page.locator('#track').click();
-  await page.getByRole('option').first().click();
+  await page.locator('.task-panel [role=radio]').first().click();
   await expect(button(page, catalog.en.runBenchmark)).toBeEnabled();
   expect(new URL(page.url()).searchParams.get('track')).toBe(tracks[0].trackId);
 });
@@ -1798,7 +1794,7 @@ test('keeps a missing implicit set from silently switching on refresh', async ({
   changed = true;
   await focusRefresh(page, 'tracks');
   await expect(button(page, catalog.en.runBenchmark)).toBeDisabled({ timeout: 1800 });
-  await expect(page.locator('#track')).not.toContainText('Different set');
+  await expect(page.locator('.task-panel [aria-checked=true]')).toHaveCount(0);
 });
 
 test('pins the implicit model when the catalog order changes', async ({ page }) => {

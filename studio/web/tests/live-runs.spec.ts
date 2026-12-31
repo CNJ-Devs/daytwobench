@@ -61,6 +61,10 @@ test('recent runs extend on document scroll and combine status with set search',
   await page.getByRole('option', { name: catalog.en.blockedRuns }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('archive-39');
+  await panel.getByRole('button', { name: catalog.en.clearFilters }).click();
+  await expect(panel.getByRole('searchbox')).toHaveValue('');
+  await expect(panel.getByRole('combobox')).toHaveText(catalog.en.allStatuses);
+  await expect(rows.first()).toHaveAttribute('href', /run=current-trial/);
 });
 
 test('picker shows status and identity in both locations and retains the current trial', async ({ page }) => {
@@ -327,7 +331,11 @@ for (const locale of locales) for (const theme of ['system', 'light', 'dark']) {
       localStorage.setItem('daytwobench-theme', theme);
     }, { locale, theme });
     await page.goto('/?runStatus=paused');
-    await expect(page.locator('.recent .run-filters [role=combobox]')).toHaveText(t['status.paused']);
+    const heading = page.locator('.history-heading');
+    await expect(heading.getByRole('searchbox')).toBeVisible();
+    const filters = page.locator('.recent .history-filters');
+    await expect(filters.getByRole('button', { name: t.clearFilters })).toBeVisible();
+    await expect(filters.getByRole('combobox')).toHaveText(t['status.paused']);
     await expect(page.locator('.recent-row')).toHaveCount(1);
     await expect(page.locator('.recent-row')).toContainText(t['pause.mixed']);
     for (const width of [320, 1440]) {

@@ -92,10 +92,8 @@ test('resolves effective judgeReasoningEffort when selected judge omits medium (
   });
 
   await page.goto(base);
-  await button(page, t.handoffSettings).click();
   await page.locator('#judgeModel').click();
   await page.getByRole('option', { name: 'High Only Judge', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
 
   await expect(button(page, t.runBenchmark)).toBeEnabled();
   await button(page, t.runBenchmark).click();
