@@ -32,7 +32,7 @@ export function resetsReply(type: unknown) {
 
 const userInputTools = new Set(['request_user_input', 'request_user_input_async']);
 const waitTools = new Set(['sleep', 'sleep_tool', 'clock.sleep']);
-function toolCallName(item: unknown) {
+export function toolCallName(item: unknown) {
   if (!isRecord(item) || item.type !== 'tool_call') return '';
   return (str(item.name).trim() || str(item.tool).trim()).toLowerCase();
 }
@@ -287,6 +287,7 @@ export class HarnessEvents {
       const receipt = parseTurnUsage(event.usage);
       this.usage = addUsage(this.usage, receipt);
       if (receipt.totalTokens) this.progress?.(this.usage.totalTokens);
+      this.awaitingUserInput = false;
       this.terminal = this.delivered = true;
       return;
     }
@@ -323,7 +324,7 @@ export class HarnessEvents {
       else if (item.type === 'tool_call') {
         const input = obj(item.input);
         const code = item.exit_code ?? item.exitCode ?? input.exit_code ?? input.exitCode;
-        this.tool(item.name ?? item.tool, input, failed, code, item.status === 'completed');
+        this.tool(toolCallName(item), input, failed, code, item.status === 'completed');
       }
       else if (item.type === 'error' && item.severity !== 'warning') this.failed();
     }

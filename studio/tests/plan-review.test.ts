@@ -607,6 +607,7 @@ it('fast-stalls one-way request_user_input_async sleeps and routes the question 
     },
   });
   expect(run).toMatchObject({ ok: true, turns: 2, oracleTurns: 1, errors: [] });
+  expect(run.warnings).toContain('Repeated waits without progress or an outstanding decision.');
   expect(routes).toEqual(['needs_human_or_owner', 'completed']);
   expect(threads).toEqual([null, 'scripted-thread']);
   expect(prompts[1]).toBe(rule + ' [ADR-12]');

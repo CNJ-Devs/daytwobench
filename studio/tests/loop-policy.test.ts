@@ -95,6 +95,27 @@ describe('conversation budget', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('retires unknown before named workers on anonymous subagent completion', () => {
+    vi.useFakeTimers();
+    try {
+      const guard = sleepGuard();
+      const wait = (id: number) => {
+        const stalled = guard.stalled({ type: 'item.completed', item: { type: 'tool_call', name: '', tool: 'sleep', id } });
+        vi.advanceTimersByTime(6 * 60_000);
+        return stalled;
+      };
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', agent_thread_id: 'w1', kind: 'started' } });
+      guard.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'Task' } });
+      // Anonymous completion removes 'unknown' first, keeping 'w1' active.
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', kind: 'completed' } });
+      for (let id = 0; id < 5; id++) expect(wait(id)).toBe(false);
+      // Named completion then retires 'w1', allowing waits to stall.
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', agent_thread_id: 'w1', kind: 'completed' } });
+      for (let id = 5; id < 8; id++) expect(wait(id)).toBe(false);
+      expect(wait(8)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('fast-stalls one-way request_user_input waits while leaving app-server turns unaffected', () => {
     const oneWay = sleepGuard({ allowAsyncUserInput: false });
     expect(oneWay.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } })).toBe(false);

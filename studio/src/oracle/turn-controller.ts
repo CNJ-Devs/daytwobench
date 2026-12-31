@@ -365,13 +365,13 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       const stalledQuestion = !turn.ok && !turn.transportInterrupted && !!turn.idleStalled &&
         !!turn.awaitingUserInput && !!result.finalMessage.trim();
       if (stalledQuestion) {
+        result.warnings.push(...turn.errors);
         const route = await classify(result.finalMessage, signal);
         if (route.intent === 'needs_human_or_owner') {
           intent = route.intent;
           question = route.question;
           planBehaviors = route.planBehaviors;
         } else {
-          result.warnings.push(...turn.errors);
           intent = 'needs_env_recovery';
         }
       } else if (!turn.ok && (turn.transportInterrupted || turn.idleStalled || !result.finalMessage.trim())) {

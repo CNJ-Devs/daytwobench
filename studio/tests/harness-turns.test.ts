@@ -243,7 +243,7 @@ it.each([
   { type: 'sleep' },
   { type: 'tool_call', name: 'sleep' },
   { type: 'tool_call', name: 'Sleep_Tool' },
-  { type: 'tool_call', tool: 'clock.sleep' },
+  { type: 'tool_call', name: '', tool: 'clock.sleep' },
   { type: 'tool_call', name: 'request_user_input' },
   { type: 'tool_call', tool: 'request_user_input_async' },
 ])('preserves finalMessage without workspace work for wait/input item %j', async item => {
@@ -251,10 +251,9 @@ it.each([
     emit(send, [start, answer, { type: 'item.started', item }, { type: 'item.completed', item }, end]);
     return result;
   });
-  const isInput = item.type === 'tool_call' && String(item.name ?? item.tool).startsWith('request_user_input');
   const out = await run(options);
   expect(out).toMatchObject({ ok: true, finalMessage: 'Done', performedWork: false });
-  expect(Boolean(out.awaitingUserInput)).toBe(isInput);
+  expect(out.awaitingUserInput).toBeUndefined();
 });
 
 it('preserves pending question text when a normalized turn is aborted after request_user_input_async and sleep', async () => {
@@ -273,6 +272,25 @@ it('preserves pending question text when a normalized turn is aborted after requ
     finalMessage: 'Should we ship to Canada only?',
     awaitingUserInput: true,
     performedWork: false,
+  });
+});
+
+it('does not resurrect stale text when a fatal error precedes request_user_input_async on an aborted normalized turn', async () => {
+  vi.spyOn(docker, 'runDockerTurn').mockImplementationOnce(async (_, _ctx, send) => {
+    emit(send, [
+      start,
+      { type: 'item.completed', item: { type: 'agent_message', text: 'Stale draft question?' } },
+      { type: 'item.completed', item: { type: 'error', message: 'fatal stream error' } },
+      { type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } },
+      { type: 'item.started', item: { type: 'sleep' } },
+    ]);
+    return { ...result, exitCode: null, cancelled: true };
+  });
+  expect(await run(options)).toMatchObject({
+    ok: false,
+    cancelled: true,
+    finalMessage: '',
+    awaitingUserInput: true,
   });
 });
 

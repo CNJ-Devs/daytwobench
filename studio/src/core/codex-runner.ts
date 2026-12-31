@@ -212,10 +212,15 @@ async function executeTurn(opts: TurnOptions, emit: NonNullable<TurnOptions['onE
       awaitingUserInput = false;
     } else if (rawType === 'turn.cancelled') {
       cancelled = true;
+      awaitingUserInput = false;
     } else if (rawType === 'turn.completed') {
       completed = true;
+      awaitingUserInput = false;
     } else if (rawType === 'error' || rawType === 'turn.failed') {
-      if (rawType === 'turn.failed') failed = true;
+      if (rawType === 'turn.failed') {
+        failed = true;
+        awaitingUserInput = false;
+      }
       const detail = isRecord(event.error) ? event.error.message : undefined;
       const message = String(event.message ?? detail ?? JSON.stringify(event));
       if (failed) terminalStatus = responseStatus(message);

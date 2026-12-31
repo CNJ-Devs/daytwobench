@@ -1151,4 +1151,16 @@ it('preserves finalMessage and awaitingUserInput across wait/input tools in exec
   const cleared = await runCodexTurn(turn());
   expect(cleared).toMatchObject({ ok: false, finalMessage: '', performedWork: true });
   expect(cleared.awaitingUserInput).toBeUndefined();
+
+  spawn.mockImplementationOnce(async ({ onStdoutLine }) => {
+    for (const item of [
+      { type: 'agent_message', text: 'Should we ship only to Canada?' },
+      { type: 'tool_call', name: 'request_user_input_async' },
+    ]) onStdoutLine?.(JSON.stringify({ type: 'item.completed', item }));
+    onStdoutLine?.('{"type":"turn.completed"}');
+    return success;
+  });
+  const finished = await runCodexTurn(turn());
+  expect(finished).toMatchObject({ ok: true, finalMessage: 'Should we ship only to Canada?', performedWork: false });
+  expect(finished.awaitingUserInput).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-import { isUserInputToolItem } from '../core/harness-events.js';
+import { isUserInputToolItem, toolCallName } from '../core/harness-events.js';
 import { isRecord } from '../core/input.js';
 
 // The ordinary idle timer sees each poll as activity. Require repeated sleeps
@@ -37,6 +37,7 @@ export function sleepGuard(options: SleepGuardOptions = {}) {
   function reset() {
     resetWaits();
     awaitingUserInput = false;
+    if (!workers.size) completedActivities.clear();
   }
   function stalled(event: Record<string, unknown>) {
     const { item, type } = event;
@@ -50,8 +51,8 @@ export function sleepGuard(options: SleepGuardOptions = {}) {
         if (typeof item.agent_thread_id === 'string') workers.delete(item.agent_thread_id);
         else if (workers.size > 0 && (item.id === undefined ? type === 'item.completed' : !completedActivities.has(item.id))) {
           if (item.id !== undefined) completedActivities.add(item.id);
-          const oldest = workers.values().next().value;
-          if (oldest !== undefined) workers.delete(oldest);
+          const target = workers.has('unknown') ? 'unknown' : workers.values().next().value;
+          if (target !== undefined) workers.delete(target);
         }
       } else if (typeof item.agent_thread_id === 'string') {
         workers.add(item.agent_thread_id);
@@ -71,8 +72,7 @@ export function sleepGuard(options: SleepGuardOptions = {}) {
     }
     // Some harnesses report delegation without an agent ID or completion state.
     // In that case there is no reliable evidence that the worker has finished.
-    const tool = item.type === 'tool_call' ? item.name ?? item.tool : item.type;
-    const lower = String(tool).toLowerCase();
+    const lower = item.type === 'tool_call' ? toolCallName(item) : String(item.type).toLowerCase();
     if (['agent', 'task', 'spawn_agent'].includes(lower)) workers.add('unknown');
     if (isUserInputToolItem(item)) {
       resetWaits();
@@ -88,6 +88,7 @@ export function sleepGuard(options: SleepGuardOptions = {}) {
       else reset();
       return false;
     }
+    // One-way transports cannot deliver an async user reply; abort on the first wait instead of idling 15 minutes.
     if (!allowAsync && awaitingUserInput && waiting) return true;
     // Count one call even when both its start and completion are visible.
     if (item.id === undefined ? type === 'item.started' : observed.has(item.id)) return false;

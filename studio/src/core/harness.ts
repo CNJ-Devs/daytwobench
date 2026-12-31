@@ -125,7 +125,7 @@ export function externalHarness(record: HarnessDefinition, model: HarnessModel, 
             malformed = true;
             stream.errors.push('The agent did not report a resumable session.');
           }
-          const stalledMessage = !malformed && stream.awaitingUserInput && !stream.wasCancelled &&
+          const stalledMessage = !malformed && !stream.errors.length && stream.awaitingUserInput && !stream.wasCancelled &&
             (res.cancelled || res.timedOut) ? stream.finalMessage : '';
           stream.finish(success);
           return {
