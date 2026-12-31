@@ -2,15 +2,16 @@ import { isGitOid, taskIdPattern } from '../core/patterns.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { mergeChecks, verifiedReceipt } from '../forge/audit.js';
-import { git, gitDatabase, setGitIdentity } from '../core/git.js';
+import { git, gitDatabase, gitHead, gitIsClean, setGitIdentity } from '../core/git.js';
 import { hashBuffer } from '../core/hash.js';
 import { checkedDirectory, readLocalFile, writeLocalFile } from '../core/safe-files.js';
 import { readForge, validateForge, type ForgeStore } from '../forge/forge-cli.mjs';
 import { CatalogError } from '../core/packs.js';
 import type { ArmContext } from '../adapters/base.js';
 import { checkpointCli, forgeDir, provisionForge, recordCliMigration } from '../forge/runtime.js';
-import { emptyUsage, type ArmRunState, type ExamManifest, type TaskRunRecord, type TaskManifestEntry } from '../core/types.js';
+import { addUsage, emptyUsage, type ArmRunState, type ExamManifest, type TaskRunRecord, type TaskManifestEntry } from '../core/types.js';
 
 export function pendingRun(dir: string, manifest: ExamManifest) {
   return {
@@ -173,9 +174,128 @@ export function resumePoint(arm: ArmRunState, options: { full?: boolean; fromChe
   return null;
 }
 
+// A paused delivery has no disposable completed suffix. Only an unstarted arm
+// or an interrupted first setup can legitimately have no checkpoint.
+export function pausedPoint(arm: ArmRunState) {
+  const point = resumePoint(arm, {});
+  const rest = arm.tasks.slice(point?.count ?? 0);
+  ensure(rest.every(t => t.status === 'pending' && !t.postCommit && !t.checkpointSha256));
+  try {
+    if (!point) {
+      ensure(arm.onboarding.status === 'pending' && !arm.onboarding.postCommit && !arm.onboarding.checkpointSha256 &&
+        rest.every(t => !t.preCommit && !t.startedAt && !t.issueId));
+      if (arm.pauseReason === 'operator') {
+        ensure(!arm.seedCommit && !fs.existsSync(arm.repoDir));
+        return null;
+      }
+      ensure(arm.seedCommit && gitDatabase(arm.repoDir));
+    }
+    // An interrupted feature branch may be dirty. Never roll back a later mainline.
+    ensure(git(arm.repoDir, ['rev-parse', 'refs/heads/main']) === (point?.postCommit ?? arm.seedCommit));
+    if (point && arm.pauseReason === 'operator') {
+      const forge = readForge(path.join(path.dirname(arm.repoDir), 'forge'));
+      ensure(gitHead(arm.repoDir) === point.postCommit && gitIsClean(arm.repoDir) &&
+        git(arm.repoDir, ['branch', '--show-current']) === 'main' && isDeepStrictEqual(forge, point.forge));
+    }
+  } catch { throw checkpointFailure(); }
+  return point;
+}
+
+// Unverified turns still consumed the arm's budget. Keep their charges separate
+// from the next task's fresh session and from every verified receipt.
+export function interruptedUsage(arm: ArmRunState, point: ResumePoint | null) {
+  const usage = arm.interruptedUsage ?? { usage: emptyUsage(), routerUsage: emptyUsage(), oracleUsage: emptyUsage() };
+  const interrupted = point ? arm.tasks.slice(point.count) : [arm.onboarding, ...arm.tasks];
+  let prior = usage;
+  for (const step of interrupted) {
+    prior = {
+      usage: addUsage(prior.usage, step.usage),
+      routerUsage: addUsage(prior.routerUsage, step.routerUsage ?? emptyUsage()),
+      oracleUsage: addUsage(prior.oracleUsage, step.oracleUsage ?? emptyUsage()),
+    };
+  }
+  return prior;
+}
+
+// Prepare every replacement off the live paths. A failed save must also undo
+// Git cleanup, transcript archival and CLI migration, not just the last rename.
+export function commitResume(runDir: string, targets: { arm: ArmRunState; armDir: string; point: ResumePoint | null }[],
+  save: () => void) {
+  const stage = fs.mkdtempSync(path.join(runDir, '.resume-'));
+  const moves: [string, string][] = [];
+  let archive: string | undefined;
+  let moved = 0;
+  try {
+    for (const { arm, armDir, point } of targets) {
+      if (!point) {
+        if (checkedDirectory(armDir)) {
+          if (!archive) {
+            archive = path.join(runDir, 'attempts');
+            if (!checkedDirectory(archive)) moves.push([fs.mkdtempSync(path.join(stage, 'attempts-')), archive]);
+          }
+          moves.push([armDir, path.join(archive, randomUUID())]);
+        }
+        continue;
+      }
+      const candidate = path.join(stage, arm.armId);
+      const next = { ...arm, repoDir: path.join(candidate, 'repo') };
+      // Operator pauses already have a clean checkout. Only Forge can change.
+      const clean = arm.pauseReason === 'operator';
+      const source = clean ? path.join(armDir, 'forge') : armDir;
+      const replacement = clean ? path.join(candidate, 'forge') : candidate;
+      fs.cpSync(source, replacement, { recursive: true, mode: fs.constants.COPYFILE_FICLONE,
+        filter(file) {
+          if (file === arm.repoDir) return false; // Never copy an interrupted work tree.
+          const stat = fs.lstatSync(file);
+          ensure(stat.isDirectory() || stat.isFile() && stat.nlink === 1);
+          return true;
+        },
+      });
+      checkCli(next, point.count);
+      if (!clean) {
+        checkoutPrefix(next.repoDir, arm.repoDir, point.postCommit);
+        restoreArtifacts(next, point);
+      }
+      moves.push([source, path.join(stage, randomUUID())], [replacement, source]);
+    }
+    for (const [from, to] of moves) {
+      fs.renameSync(from, to);
+      moved++;
+    }
+    save();
+  } catch (error) {
+    const failures = [];
+    while (moved) {
+      const [from, to] = moves[--moved];
+      try { fs.renameSync(to, from); }
+      catch (failure) { failures.push(failure); }
+    }
+    // Never delete the only surviving copy if the filesystem also rejects rollback.
+    if (failures.length) throw new AggregateError([error, ...failures], 'Could not restore the paused workflows.');
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+  fs.rmSync(stage, { recursive: true, force: true });
+}
+
 // Keep previous logs for inspection, outside the active attempt's transcript.
 export function restorePoint(arm: ArmRunState, point: ResumePoint) {
   checkCli(arm, point.count);
+  const repo = arm.repoDir;
+  ensure(gitDatabase(repo));
+  git(repo, ['switch', '--discard-changes', '-q', 'main']);
+  git(repo, ['reset', '--hard', point.postCommit]);
+  git(repo, ['clean', '-ffdx']);
+  const branches = new Set(git(repo, ['branch', '--format=%(refname:short)']).split('\n'));
+  for (const task of arm.tasks.slice(point.count)) {
+    ensure(taskIdPattern.test(task.taskId));
+    const branch = 'feat/' + task.taskId;
+    if (branches.has(branch)) git(repo, ['branch', '-D', branch]);
+  }
+  restoreArtifacts(arm, point);
+}
+
+function restoreArtifacts(arm: ArmRunState, point: ResumePoint) {
   const dir = path.dirname(arm.repoDir);
   const archive = path.join(dir, 'attempts', randomUUID());
   const save = (file: string) => {
@@ -188,16 +308,8 @@ export function restorePoint(arm: ArmRunState, point: ResumePoint) {
     checkedDirectory(path.dirname(dest), true);
     fs.renameSync(source, dest);
   };
-  const repo = arm.repoDir;
-  ensure(gitDatabase(repo));
-  git(repo, ['switch', '--discard-changes', '-q', 'main']);
-  git(repo, ['reset', '--hard', point.postCommit]);
-  git(repo, ['clean', '-ffdx']);
-  const branches = new Set(git(repo, ['branch', '--format=%(refname:short)']).split('\n'));
   for (const task of arm.tasks.slice(point.count)) {
     ensure(taskIdPattern.test(task.taskId));
-    const branch = 'feat/' + task.taskId;
-    if (branches.has(branch)) git(repo, ['branch', '-D', branch]);
     for (const [folder, ext] of [['raw', 'jsonl'], ['last', 'md'], ['oracle', 'jsonl'], ['prompts', 'txt']]) {
       save(folder + '/' + task.taskId + '.' + ext);
     }

@@ -1,6 +1,9 @@
 import { toolOutcome } from '../grader/task-traces.js';
 import { findStep } from '../core/run-progress.js';
-import { armTokens } from '../core/run-cost.js';
+import { armTokens, tokenLimit } from '../core/run-cost.js';
+import { providerLimitReason } from '../core/backoff.js';
+import type { TurnRunner } from '../core/harness.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { addUsage, parseTurnUsage } from '../core/types.js';
 import path from 'node:path';
 import { runModelRunner } from '../core/model-runner.js';
@@ -32,7 +35,7 @@ export type Suspend = <T>(wait: () => Promise<T>, signal?: AbortSignal) => Promi
 // Waiting on a person releases a slot even when concurrency is one. Reacquire
 // it in FIFO order before resuming the thread or responding to native input.
 export async function withArmSlots(ids: ArmId[], limit: number, signal: AbortSignal,
-  work: (armId: ArmId, suspend: Suspend) => Promise<void>) {
+  work: (armId: ArmId, suspend: Suspend) => Promise<void>, register?: (submit: (id: ArmId) => void) => void) {
   let available = limit;
   const queue = new Set<() => void>();
   function acquire(stop: AbortSignal) {
@@ -54,7 +57,7 @@ export async function withArmSlots(ids: ArmId[], limit: number, signal: AbortSig
     if (next) next();
     else available++;
   }
-  const results = await Promise.allSettled(ids.map(async id => {
+  async function run(id: ArmId) {
     let owned = false;
     const suspend: Suspend = async (wait, local) => {
       if (!owned) throw new Error('This arm has already released its slot.');
@@ -73,8 +76,15 @@ export async function withArmSlots(ids: ArmId[], limit: number, signal: AbortSig
     } catch (error) {
       if (!signal.aborted || error !== signal.reason) throw error;
     } finally { if (owned) release(); }
-  }));
-  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  }
+  // A live continuation joins the same FIFO and inherits the owner's managed
+  // process scope, even when the request arrives on another socket.
+  const jobs: Promise<void>[] = [], errors: unknown[] = [];
+  const submit = (id: ArmId) => { jobs.push(run(id).catch(error => { errors.push(error); })); };
+  register?.(AsyncLocalStorage.bind(submit));
+  ids.forEach(submit);
+  while (jobs.length) await Promise.all(jobs.splice(0));
+  if (errors.length) throw errors[0];
 }
 
 interface TaskRuntime {
@@ -168,7 +178,7 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
   if (!task) throw new Error('Missing task record.');
   const profile = ProfileSchema.parse(state.profile);
   const codexHome = runtime.rework?.codexHome ?? state.codexHomeDir;
-  const blind = { codexHome, workRoot: path.join(ctx.runDir, 'decisions'), runner: runModelRunner(state, ctx.runDir, deps?.turnRunner) };
+  const blind = { codexHome, workRoot: path.join(ctx.runDir, 'decisions'), runner: monitor(runModelRunner(state, ctx.runDir, deps?.turnRunner)) };
   const oracle = !state.config.oracleEnabled ? null : deps?.oracle ?? new CodexOwnerOracle({
     ...blind, owner: profile.owner, model: profile.owner.model,
     knowledge,
@@ -209,11 +219,38 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
     arm.exitReason = tokens ? 'budget_exceeded' : 'task_failed';
     circuit.abort(new Error(tokens ? 'The workflow token budget was reached.' : 'The consecutive command failure limit was reached.'));
   }
+  // Observe provider failures before a blind decision can replace them with a
+  // generic fallback. The transport retains its normal retries for HTTP 429.
+  function providerLimit(detail: string, retrying = false, status?: number) {
+    if (!mainDelivery || circuit.signal.aborted || abortSignal?.aborted) return;
+    const reason = providerLimitReason(detail, retrying, status);
+    if (!reason) return;
+    arm.pauseReason = reason;
+    circuit.abort(new Error(reason === 'quota_exhausted' ? 'Provider quota exhausted.' : 'Provider rate limit reached.'));
+  }
+  function monitor(run: TurnRunner): TurnRunner {
+    return async options => {
+      try {
+        const turn = await run(options);
+        if (!turn.ok && !turn.cancelled && !turn.timedOut && !turn.protocolError) {
+          const unsafeRetry = !turn.threadId && (turn.performedWork || turn.commands.length || turn.fileChanges.length);
+          providerLimit(turn.errors.join(' '), !options.blind && !unsafeRetry, turn.status);
+        }
+        return turn;
+      } catch (error) {
+        if (error instanceof Error) {
+          const { code, status } = error as Error & { code?: string; status?: number };
+          providerLimit([error.message, code].join(' '), !options.blind, status);
+        }
+        throw error;
+      }
+    };
+  }
   // Progress covers the whole runner attempt. Its completed turns are already
   // present in armTokens until the controller reconciles the final receipt.
   let progress = 0, recorded = 0;
   function checkTokens() {
-    const cap = state.config.maxTotalTokens;
+    const cap = tokenLimit(state, arm);
     if (mainDelivery && cap && armTokens(arm) + Math.max(0, progress - recorded) >= cap) trip(true);
   }
   function update() {
@@ -230,7 +267,7 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
       model: state.config.model, reasoningEffort: state.config.reasoningEffort, sandbox: 'workspace-write',
       timeoutSec: state.config.taskTimeoutSec, oracleEnabled: state.config.oracleEnabled,
       autoApproveEscalations: state.config.autoApproveEscalations, oracle, supervisor, forge,
-      turnRunner: runModelRunner(state, ctx.runDir, deps?.turnRunner, true, armId), transport, verifyBoundary,
+      turnRunner: monitor(runModelRunner(state, ctx.runDir, deps?.turnRunner, true, armId)), transport, verifyBoundary,
       abortSignal: stageSignal,
       studioRoot: ctx.studioRoot,
       catalogRoots: files.catalogRoots,
@@ -308,6 +345,7 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
       task.agentMs = result.elapsedMs;
       task.elapsedMs = task.provisioningMs + result.elapsedMs;
     } else task.elapsedMs = result.elapsedMs;
+    if (!result.ok && !result.cancelled && !result.timedOut) providerLimit(result.errors.join(' '));
     if (circuit.signal.aborted && !abortSignal?.aborted) {
       return { ...result, usage: task.usage, routerUsage: task.routerUsage, oracleUsage: task.oracleUsage ?? result.oracleUsage,
         ok: false, cancelled: false, errors: [circuit.signal.reason.message] };

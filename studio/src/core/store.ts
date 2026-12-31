@@ -5,7 +5,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertSafeId } from './tracks.js';
-import { ArmIdSchema, LaunchRequestSchema, OracleExchangeSchema, RunStatusSchema, TokenUsageSchema } from './types.js';
+import { ArmIdSchema, ArmStatusSchema, ExecutionOptionsSchema, InterruptedUsageSchema, LaunchRequestSchema, OracleExchangeSchema,
+  PauseReasonSchema, RunStatusSchema, TokenUsageSchema } from './types.js';
 import { foregroundOwner, livePid } from './ownership-lock.js';
 import { workerRecord } from './worker-channel.js';
 import { checkedDirectory, FileReplaced, readLocalJson, withLocalFile, writeLocalFile } from './safe-files.js';
@@ -120,10 +121,13 @@ export class RunStore extends EventEmitter {
   public publishRunStatus(state: RunState,
     details?: Partial<Pick<RunState, 'error' | 'hasVerdict'>> & { retryingArms?: ArmId[] }) {
     this.saveState(state);
-    this.emitEvent(state.runId, 'run.status', { status: state.status, ...details });
+    this.emitEvent(state.runId, 'run.status', {
+      status: state.status, ...(state.pauseReason && { pauseReason: state.pauseReason }), ...details,
+    });
   }
 
-  public publishArmStatus(state: RunState, arm: ArmRunState, details?: Partial<Pick<ArmRunState, 'error' | 'exitReason'>>) {
+  public publishArmStatus(state: RunState, arm: ArmRunState,
+    details?: Partial<Pick<ArmRunState, 'error' | 'exitReason' | 'pauseRequested' | 'pauseReason'>>) {
     this.saveState(state);
     this.emitEvent(state.runId, 'arm.status', { status: arm.status, ...details }, arm.armId);
   }
@@ -161,6 +165,7 @@ export class RunStore extends EventEmitter {
       if (state?.runId !== runId || typeof state.createdAt !== 'string' || !Number.isFinite(Date.parse(state.createdAt))) return null;
       if (receiptKey !== undefined && state.launchReceipt?.keyHash !== receiptKey) return null;
       if (!RunStatusSchema.safeParse(state.status).success) return null;
+      if (state.continuation !== undefined && !ExecutionOptionsSchema.strict().safeParse(state.continuation).success) return null;
       // Require the persisted execution fields consumed by Live and cost estimates.
       // Older profiles can omit newer optional policy fields.
       const { profile, optionalChecks } = state;
@@ -179,14 +184,17 @@ export class RunStore extends EventEmitter {
         LaunchRequestSchema.shape.arms.parse(state.config.arms);
       if (receiptKey === undefined && state.trackTitle !== undefined && typeof state.trackTitle !== 'string') return null;
       if (!isRecord(state.arms) || Object.keys(state.arms).length !== arms.length) return null;
-      const armStatuses = ['pending', 'onboarding', 'running', 'completed', 'failed', 'cancelled'];
       const taskStatuses = ['pending', 'running', 'waiting_oracle', 'awaiting_human', 'passed', 'failed', 'cancelled'];
       for (const id of arms) {
         if (!Object.hasOwn(state.arms, id)) return null;
         const arm = state.arms[id];
         if (!isRecord(arm) || id !== arm.armId ||
             typeof arm.displayName !== 'string' || !arm.displayName.trim() ||
-            typeof arm.paradigm !== 'string' || !armStatuses.includes(arm.status) ||
+            typeof arm.paradigm !== 'string' || !ArmStatusSchema.safeParse(arm.status).success ||
+            (arm.pauseRequested !== undefined && typeof arm.pauseRequested !== 'boolean') ||
+            ((arm.status === 'paused' || arm.pauseReason !== undefined) && !PauseReasonSchema.safeParse(arm.pauseReason).success) ||
+            (arm.interruptedUsage !== undefined && !InterruptedUsageSchema.safeParse(arm.interruptedUsage).success) ||
+            (arm.maxTotalTokens !== undefined && !LaunchRequestSchema.shape.maxTotalTokens.safeParse(arm.maxTotalTokens).success) ||
             !isRecord(arm.onboarding) || !taskStatuses.includes(arm.onboarding.status) ||
             !Array.isArray(arm.tasks) || !arm.tasks.every(t =>
               isRecord(t) && typeof t.taskId === 'string' && !!t.taskId &&

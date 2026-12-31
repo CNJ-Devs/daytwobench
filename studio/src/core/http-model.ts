@@ -1,7 +1,7 @@
 import { addUsage, emptyUsage, parseTurnUsage, ReasoningEffortSchema } from './types.js';
 import { isRecord, readUtf8 } from './input.js';
 import { readField, tokenCount } from './model-contract.js';
-import { ModelRequestError, retryAfterSeconds, transportCode } from './backoff.js';
+import { ModelRequestError, transportCode } from './backoff.js';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -78,12 +78,7 @@ export async function httpCompletion(model: HttpModel, input: ChatInput) {
     const response = await fetch(model.endpoint, {
       method: 'POST', headers, body: data, signal: input.signal, redirect: 'error', credentials: 'omit',
     });
-    if (!response.ok || !response.body) {
-      const seconds = retryAfterSeconds(response.headers.get('retry-after'));
-      try { await response.body?.cancel(); }
-      catch { /* A closed stream must not obscure the provider status or retry delay. */ }
-      throw new ModelRequestError(response.ok ? undefined : response.status, seconds, response.ok);
-    }
+    if (!response.ok || !response.body) throw await ModelRequestError.fromResponse(response);
     const raw = await readBody(response.body);
     if (!raw.trim()) throw new ModelRequestError(undefined, undefined, true);
     const source = JSON.parse(raw);

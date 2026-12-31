@@ -62,19 +62,22 @@ it('stops a single workflow over HTTP, grades its sibling, then resumes from its
   } finally { server.closeAllConnections(); server.close(); if (studio.isActive(state.runId)) studio.cancelRun(state.runId); await execution; }
 }, 90_000);
 
-it('counts per-workflow delivery budgets including routing and records honest, full-denominator scores', async () => {
+it('counts per-workflow delivery budgets including routing and defers scoring until continuation', async () => {
   makeTrack(root, 3); installFixtures(root, ['fixture-alpha']);
   const studio = new ScriptedCodex().studio(root);
   const run = studio.createRun({ ...runInput, maxTotalTokens: 20000 });
   const end = await studio.executeRun(run.runId);
-  expect(end.arms['agent-default']).toMatchObject({ status: 'failed', exitReason: 'budget_exceeded', horizonSurvived: 1 });
-  expect(readVerdict(root, run.runId).report.arms['agent-default'].delivery).toMatchObject({ firstTryPassed: 1, totalTasks: 3 });
+  expect(end).toMatchObject({ status: 'paused', hasVerdict: false });
+  expect(end.arms['agent-default']).toMatchObject({ status: 'paused', pauseReason: 'budget_exceeded', horizonSurvived: 1 });
+  const continued = await studio.resumeRun(run.runId, { maxTotalTokens: 100000 });
+  expect(continued.status, continued.error ?? '').toBe('completed');
+  expect(readVerdict(root, run.runId).report.arms['agent-default'].delivery).toMatchObject({ firstTryPassed: 3, totalTasks: 3 });
   const usd = estimateRun(end);
   expect(usd.estimatedUsd).toBeNull();
   end.pricing = { [end.config.model]: { inputPer1M: 10, cachedInputPer1M: 1, outputPer1M: 30 } };
   expect(estimateRun(end).estimatedUsd).toBeGreaterThan(0);
   expect(estimateRun(end).partial).toBe(true);
-}, 15_000);
+});
 
 it('resets consecutive failures on success and across onboarding and task boundaries', async () => {
   makeTrack(root, 2); installFixtures(root, ['fixture-alpha']);
@@ -215,11 +218,14 @@ it('does not fabricate a protected-file violation when an operator stops an arm 
 it('cancels a retry during setup before it can clear the failed attempt or start new work', async () => {
   makeTrack(root, 2);
   const fake = new ScriptedCodex();
-  const studio = fake.studio(root);
-  const state = studio.createRun({ ...runInput, maxTotalTokens: 20000 });
+  const studio = new BenchOrchestrator(root, undefined, { turnRunner: async turn => {
+    if (turn.rawJsonlPath?.endsWith('/task-02.jsonl')) throw new Error('Delivery failed.');
+    return fake.run(turn);
+  } });
+  const state = studio.createRun(runInput);
   const failed = await studio.executeRun(state.runId);
   const arm = failed.arms['agent-default'];
-  expect(arm.exitReason).toBe('budget_exceeded');
+  expect(arm.exitReason).toBe('task_failed');
   const calls = fake.calls.length;
   const retry = studio.retryRun(state.runId, { full: true });
   expect(studio.cancelRun(state.runId)).toBe(true);
@@ -286,8 +292,8 @@ it('stops blind retries at the persisted arm budget before another attempt', asy
   await studio.executeRun(runId);
   const saved = studio.store.loadState(runId)!;
   expect(requests).toBe(1);
-  expect(saved.arms['agent-default']).toMatchObject({ exitReason: 'budget_exceeded', onboarding: {
-    status: 'failed', routerUsage: { totalTokens: 1500 },
+  expect(saved.arms['agent-default']).toMatchObject({ status: 'paused', exitReason: 'budget_exceeded', onboarding: {
+    status: 'pending', routerUsage: { totalTokens: 1500 },
   } });
   expect(estimateRun(saved).totalTokens).toBe(1500);
 });

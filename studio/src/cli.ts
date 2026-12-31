@@ -20,6 +20,8 @@ import { assertSafeId } from './core/tracks.js';
 import { DEFAULT_PROFILE_ID } from './core/profiles.js';
 import { ArmIdSchema, BUILTIN_ARM_IDS, DEFAULT_MODEL_ID, maxRunConcurrency, modelParams, ReasoningEffortSchema, type ArmId } from './core/types.js';
 import { BenchOrchestrator } from './engine/orchestrator.js';
+import { openRunChannel } from './engine/detached.js';
+import { locked } from './core/ownership-lock.js';
 import { loadExamManifest, checkCatalogTrack } from './gate/exam-gate.js';
 import { gradeRun } from './grader/runner.js';
 import { createStudioServer } from './server/index.js';
@@ -91,6 +93,8 @@ function foreground<T>(work: (signal: AbortSignal) => Promise<T>) {
 
 export async function main(argv: string[]) {
   if (argv[0] === 'agent') return runAgentCli(argv.slice(1), CODE_ROOT);
+  if (['pause', 'pause-arm', 'resume', 'resume-arm', 'cancel', 'cancel-arm'].includes(argv[0]))
+    return runAgentCli(argv, CODE_ROOT);
   const args = argv.includes('--help') || argv.includes('-h') ? [] : argv;
   // Node handles inline and separate values. Inspect tokens for the foreground
   // CLI's diagnostics, including duplicate switches and missing string values.
@@ -213,15 +217,24 @@ export async function main(argv: string[]) {
         await orch.checkLaunchTools(input, signal);
         signal.throwIfAborted();
         const state = orch.createRun(input);
-        console.log(`Started run: ${state.runId}`);
-        return withCatalogRoots(STUDIO_ROOT, [mounts.workflowsDir], () => orch.executeRun(state.runId, {
-          skipHandoffQa: flags['handoff-qa'] === 'off', skipRework: flags.rework === 'off',
-        }, signal));
+        const lock = path.join(orch.store.runDir(state.runId), '.owner.lock');
+        const close = await locked(lock, () => openRunChannel(orch, state.runId, state.releaseId!), undefined, signal)
+          .catch((error: NodeJS.ErrnoException) => {
+            if (error.syscall !== 'listen' || !['EPERM', 'EACCES', 'EAFNOSUPPORT'].includes(error.code ?? '')) throw error;
+            console.error('Studio controls are unavailable on this host. Use Ctrl-C to stop the run.');
+          });
+        try {
+          console.log(`Started run: ${state.runId}`);
+          return await withCatalogRoots(STUDIO_ROOT, [mounts.workflowsDir], () => orch.executeRun(state.runId, {
+            skipHandoffQa: flags['handoff-qa'] === 'off', skipRework: flags.rework === 'off',
+          }, signal));
+        } finally { await close?.(); }
       });
       console.log(JSON.stringify({
         runId: finalState.runId,
         trackId: finalState.trackId, trackVersion: finalState.trackVersion, trackDigest: finalState.trackDigest,
         status: finalState.status,
+        pauseReason: finalState.pauseReason,
         hasVerdict: finalState.hasVerdict,
         error: finalState.error && sanitize(finalState.error),
       }, null, 2));
@@ -274,6 +287,9 @@ export async function main(argv: string[]) {
       console.log(`DayTwoBench Studio CLI
 Commands:
   agent help                 See ./daytwobench help for the JSON CLI and launch fields
+  pause|resume|cancel <runId>                         Control a Studio run
+  pause-arm|resume-arm|cancel-arm <runId> <armId>    Control one workflow
+  Use --max-total-tokens <n> with resume or resume-arm to raise a token limit.
   models
   tracks
   workflows [--sandbox seatbelt|docker]

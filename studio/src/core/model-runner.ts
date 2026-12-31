@@ -70,10 +70,11 @@ async function auxiliary(model: HttpModel, opts: TurnOptions, rejected?: TurnOpt
   const schema = opts.outputSchemaPath ? readLocalJson(opts.outputSchemaPath, 1024 * 1024, null) : undefined;
   const signals = opts.abortSignal ? [opts.abortSignal] : [];
   if (opts.timeoutSec > 0) signals.push(AbortSignal.timeout(Math.min(opts.timeoutSec * 1000, 2_147_483_647)));
+  const signal = AbortSignal.any(signals);
   let usage = emptyUsage();
   try {
     const chat = await httpCompletion(model, { messages: [{ role: 'user', content: opts.prompt }],
-      schema, effort: opts.reasoningEffort, signal: AbortSignal.any(signals),
+      schema, effort: opts.reasoningEffort, signal,
       onUsage: raw => { usage = parseTurnUsage(raw); } });
     const { message } = chat.choices[0];
     requireValid(!message.tool_calls.length && message.content.trim(), 'The auxiliary model must return a text response.');
@@ -84,6 +85,7 @@ async function auxiliary(model: HttpModel, opts: TurnOptions, rejected?: TurnOpt
     };
   } catch (error) {
     if (usage.totalTokens) rejected?.(usage);
+    signal.throwIfAborted(); // Keep a local timeout distinct from caller cancellation.
     throw error;
   }
 }
@@ -114,8 +116,9 @@ export function modelRunner(resolve: (id: string) => ModelRecord, runner = codex
       const observed = addUsage(turn.usage, provider.rejectedUsage);
       const answer = { ...turn, usage: observed.totalTokens < provider.billedUsage.totalTokens ? provider.billedUsage : observed };
       if (provider.failure && (!answer.ok || !answer.finalMessage.trim())) {
-        const { finishReason, status } = provider.failure;
+        const { finishReason, status, code } = provider.failure;
         return { ...answer, finishReason, status: finishReason ? 422 : status,
+          ...(code && { errors: [...answer.errors, code] }),
           retryAfterSec: provider.failure.retryAfterSec, transportInterrupted: provider.failure.interrupted };
       }
       return answer;

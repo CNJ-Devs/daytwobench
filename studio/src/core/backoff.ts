@@ -2,6 +2,7 @@ import { alternatives } from './patterns.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { TurnOptions, TurnResult, TurnRunner } from './harness.js';
+import { readUtf8 } from './input.js';
 
 const maxRetrySeconds = 86_400;
 export function retryAfterSeconds(value?: string | null) {
@@ -27,9 +28,26 @@ export function retryAfterSeconds(value?: string | null) {
 }
 
 export class ModelRequestError extends Error {
+  code?: 'insufficient_quota';
   constructor(readonly status?: number, readonly retryAfterSec?: number, readonly interrupted = false,
     readonly finishReason?: 'length' | 'content_filter') {
     super(finishReason ? 'Incomplete model response: ' + finishReason : 'HTTP model request failed. Check the endpoint and field mapping.');
+  }
+
+  static async fromResponse(response: Response) {
+    const seconds = retryAfterSeconds(response.headers.get('retry-after'));
+    const failure = new ModelRequestError(response.ok ? undefined : response.status, seconds, response.ok);
+    try {
+      if (response.status === 429 && response.body) {
+        // Keep only the known quota indicator. A slow, malformed or oversized
+        // error body must never obscure the status or its retry delay.
+        const bounded = response.body.pipeThrough(new TransformStream(), { signal: AbortSignal.timeout(1000) });
+        const payload = JSON.parse(await readUtf8(bounded, 16 * 1024, () => new Error('Oversized error response.')));
+        const error = payload?.error ?? payload;
+        if (error?.code === 'insufficient_quota' || error?.type === 'insufficient_quota') failure.code = 'insufficient_quota';
+      } else await response.body?.cancel();
+    } catch { /* Provider error bodies and headers are private. */ }
+    return failure;
   }
 }
 export interface BackoffPolicy {
@@ -48,6 +66,13 @@ export function responseStatus(reason: string) {
   const status = [...reason.matchAll(new RegExp(httpCode.source, 'gi'))].at(-1)?.[1] ?? reason.match(/^\s*([45]\d\d)\b/)?.[1];
   return status ? Number(status) : undefined;
 }
+export function providerLimitReason(detail: string, retrying = false, status = responseStatus(detail)) {
+  const message = detail.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+  if (!/disk quota/i.test(message) &&
+      /\b(insufficient quota|quota (exceeded|exhausted)|exceeded (your |the )?(current )?quota|usage limit|out of credits|billing hard limit reached)\b/i.test(message))
+    return 'quota_exhausted';
+  if (status === 429 ? !retrying : /\b(rate ?limit(ed|ing|s)?|too many requests)\b/i.test(message)) return 'rate_limited';
+}
 const socketCodes = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENETUNREACH|EAI_AGAIN|UND_ERR_SOCKET/;
 export const transportCode = new RegExp('^(?:' + socketCodes.source + '|UND_ERR_CONNECT_TIMEOUT)$');
 const disconnected = new RegExp(alternatives(
@@ -63,8 +88,13 @@ function problem(value: unknown, turn?: TurnResult) {
   const code = responseStatus(reason);
   const status = turn?.status ?? (value as ModelRequestError)?.status ?? (code || undefined);
   const retryAfterSec = turn?.retryAfterSec ?? (value as ModelRequestError)?.retryAfterSec;
-  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600)
-    return { status, retry: http(status), retryAfterSec };
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600) {
+    // Blind decisions retry inside the model runner, before the stage sees
+    // their errors. Preserve only the quota classification across that boundary.
+    const quota = status === 429 &&
+      providerLimitReason([reason, (value as NodeJS.ErrnoException)?.code].join(' '), false, status) === 'quota_exhausted';
+    return { status, retry: http(status) && !quota, retryAfterSec, quota };
+  }
   if (value instanceof ModelRequestError && !value.interrupted) return;
   if (turn && (turn.transportInterrupted ?? (!turn.finalMessage?.trim() && !reason.trim())) ||
     value instanceof ModelRequestError && value.interrupted || disconnected.test(reason) ||
@@ -126,6 +156,7 @@ export async function retryTurn(runner: TurnRunner, opts: TurnOptions,
       return turn;
     }
     if (turn) onInterrupted?.(turn);
+    if (fault.quota) throw new Error('HTTP 429. Provider quota exhausted.');
     if (!fault.retry || attempt >= schedule.length) {
       throw new Error((fault.status ? 'HTTP ' + fault.status + '. ' : '') + (fault.retry ? 'Model transport retries exhausted.' : 'Model request rejected.'));
     }

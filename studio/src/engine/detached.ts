@@ -3,6 +3,7 @@ import { CatalogError } from '../core/packs.js';
 import { RunStore, suiteReceiptLimit } from '../core/store.js';
 import { canonical, readSavedVerdict, replaceVerdict } from '../core/provenance.js';
 import { failIntegrity } from './task-runtime.js';
+import { recordHorizon } from '../grader/horizon.js';
 import { verifiedPrefix } from './checkpoint.js';
 import { gradeDirectoryPattern } from '../core/patterns.js';
 import { SafeIdSchema } from '../core/catalog-schema.js';
@@ -14,22 +15,60 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
 import { autoCollect, pinWorkerRelease, releasePath, underReleaseLock } from '../core/releases.js';
 import { installation } from '../core/release-info.js';
-import { clearOrphanSocket, orphanSocketExists, contactWorker, workerRecord, clearDeadWorker, hasWorker } from '../core/worker-channel.js';
+import { clearOrphanSocket, orphanSocketExists, contactWorker, workerRecord, clearDeadWorker, hasWorker, openChannel } from '../core/worker-channel.js';
 import { sealAbandonedHome } from '../core/codex-home.js';
 import { foregroundOwner, ownerPid, livePid, locked } from '../core/ownership-lock.js';
 import { checkedDirectory, readLocalJson, writeLocalFile } from '../core/safe-files.js';
-import { ArmIdSchema, type ArmId, type RunState } from '../core/types.js';
-import { canRetryRun, isTerminalRun, isActiveStep, requiresFullRetry } from '../core/run-progress.js';
+import { ArmIdSchema, ExecutionOptionsSchema, type ArmId, type RunState } from '../core/types.js';
+import { canResumeArm, canRetryRun, isTerminalRun, isActiveStep, requiresFullRetry, runPauseReason } from '../core/run-progress.js';
+import { armTokens, tokenLimit } from '../core/run-cost.js';
 import { cleanupRunContainers } from '../core/docker.js';
 import type { BenchOrchestrator } from './orchestrator.js';
 
-export const launchOptions = z.object({
-  armId: ArmIdSchema.optional(), autoGrade: z.boolean().optional(), fromCheckpoint: z.boolean().optional(),
-  full: z.boolean().optional(), skipHandoffQa: z.boolean().optional(), skipRework: z.boolean().optional(),
+export const launchOptions = ExecutionOptionsSchema.extend({
+  armId: ArmIdSchema.optional(), fromCheckpoint: z.boolean().optional(), full: z.boolean().optional(),
 }).strict();
 export type RetryOptions = z.infer<typeof launchOptions>;
 export const retryRequest = launchOptions.omit({ skipHandoffQa: true, skipRework: true })
   .refine(options => !(options.full && options.fromCheckpoint));
+
+export const resumeRequest = z.object({
+  armId: ArmIdSchema.optional(), maxTotalTokens: z.number().int().positive().safe().optional(),
+}).strict();
+export type ResumeOptions = z.infer<typeof resumeRequest>;
+type WorkerAction = 'start' | 'retry' | 'resume';
+
+// Foreground and detached owners accept the same authenticated controls.
+export function openRunChannel(studio: BenchOrchestrator, id: string, release: string, cancel = () => studio.cancelRun(id)) {
+  return openChannel(studio.store, id, release, (op, armId, maxTotalTokens) => {
+    switch (op) {
+      case 'ping': return true;
+      case 'cancel': return cancel();
+      case 'cancel_arm': return studio.cancelArm(id, armId!);
+      case 'pause': return studio.pauseRun(id);
+      case 'pause_arm': return studio.pauseArm(id, armId!);
+      case 'resume':
+      case 'resume_arm': return studio.resumeActive(id, { armId, maxTotalTokens });
+    }
+  });
+}
+
+export function resumeTargets(state: RunState, opts: ResumeOptions) {
+  const targets = opts.armId ? [opts.armId] : state.config.arms.filter(id => state.arms[id].status === 'paused');
+  if (!targets.length || targets.some(id => !canResumeArm(state, id))) {
+    throw new CatalogError('Resume requires a paused workflow with a cleared gate and intact evidence.', 409);
+  }
+  for (const id of targets) {
+    const arm = state.arms[id];
+    const current = tokenLimit(state, arm), used = armTokens(arm);
+    const exhausted = arm.pauseReason === 'budget_exceeded' || !!current && used >= current;
+    const cap = opts.maxTotalTokens;
+    if (cap === undefined ? exhausted : !current || cap <= Math.max(current, used)) {
+      throw new CatalogError('Raise maxTotalTokens above the current limit and recorded usage before resuming.', 409);
+    }
+  }
+  return targets;
+}
 
 export function retryTargets(store: RunStore, state: RunState, opts: RetryOptions) {
   if (!canRetryRun(state)) {
@@ -65,11 +104,16 @@ export function interruptRun(studio: Pick<BenchOrchestrator, 'store'>, runId: st
 }
 
 function settleInterrupted(state: RunState, reason: string, dir?: string) {
+  // A worker may have published its final pause before removing its socket and lock.
+  if (state.status === 'paused') return;
   const terminal = isTerminalRun(state);
   const stopped = state.status === 'cancelled' ? 'cancelled' : 'failed';
   state.finishedAt ??= new Date().toISOString();
   const arms = Object.values(state.arms);
   for (const arm of arms) {
+    if (arm.status === 'paused' && stopped !== 'cancelled') continue;
+    delete arm.pauseRequested;
+    delete arm.pauseReason;
     if (arm.status === 'pending' && !arm.startedAt && !arm.seedCommit && !arm.onboarding.postCommit &&
         !fs.existsSync(arm.repoDir)) arm.unstarted = true;
     const delivered = arm.status === 'completed' || arm.status === 'failed';
@@ -111,7 +155,15 @@ function settleInterrupted(state: RunState, reason: string, dir?: string) {
   const complete = grading && state.hasVerdict && !state.integrityFailures?.length &&
     arms.every(arm => arm.status === 'completed' && arm.tasks.every(t => t.status === 'passed' && t.postCommit));
   if (!terminal) {
-    state.status = complete ? 'completed' : 'failed';
+    const pause = runPauseReason(arms);
+    state.status = complete ? 'completed' : pause ? 'paused' : 'failed';
+    if (pause) {
+      state.pauseReason = pause;
+      state.finishedAt = null;
+      // A lost owner cannot authorize automatic checks on a partial delivery.
+      state.continuation = { autoGrade: false };
+      for (const arm of arms) if (arm.status === 'failed') recordHorizon(arm);
+    }
     state.error = complete ? null : grading && !state.hasVerdict
       ? 'Grading was interrupted before a verdict was published. Run grading again.' : reason;
   }
@@ -303,15 +355,16 @@ export async function recoverWorker(studio: BenchOrchestrator, id: string) {
 
 // Wait for authenticated socket readiness, never for completion of the exam.
 // The release lock protects both snapshot publication and the ownership handoff.
-export async function dispatch(studio: BenchOrchestrator, id: string, action: 'start' | 'retry', options: RetryOptions = {}) {
-  const suiteId = action === 'retry' && studio.store.loadState(id)?.suiteId;
+export async function dispatch(studio: BenchOrchestrator, id: string, action: WorkerAction, options: RetryOptions & ResumeOptions = {}) {
+  const suiteId = action !== 'start' && studio.store.loadState(id)?.suiteId;
   if (!suiteId) return startWorker(studio, id, action, options);
   const file = studio.store.suitePath(suiteId);
   return locked(path.join(path.dirname(file), suiteId + '.lock'), async () => {
     const plan = suiteSlots(studio, suiteId, file);
     if (!plan?.entries.some(r => r?.runId === id)) throw new CatalogError('Missing suite membership.', 409);
     if (plan.free <= 0) throw new CatalogError('No free concurrency slot in this suite.', 409, 'suite_busy');
-    await startWorker(studio, id, action, { ...options, autoGrade: options.autoGrade ?? plan.receipt.autoGrade });
+    await startWorker(studio, id, action, action === 'resume' ? options :
+      { ...options, autoGrade: options.autoGrade ?? plan.receipt.autoGrade });
   }, 120000);
 }
 
@@ -332,22 +385,24 @@ export function claimLaunch(dir: string, token: string) {
   });
 }
 
-async function startWorker(studio: BenchOrchestrator, id: string, action: 'start' | 'retry', options: RetryOptions) {
+async function startWorker(studio: BenchOrchestrator, id: string, action: WorkerAction, options: RetryOptions & ResumeOptions) {
   const { store, studioRoot: root } = studio;
   if (await recoverWorker(studio, id)) throw new Error('The run is already active.');
   return underReleaseLock(root, () => locked(path.join(store.runDir(id), '.owner.lock'), async () => {
     if (studio.isActive(id) || await reconcile(store, id)) throw new Error('The run is already active.');
     const state = store.loadState(id);
     if (!state ||
-      (action === 'start' ? state.status !== 'created' : !['failed', 'cancelled'].includes(state.status))) throw new Error('The run cannot be started.');
+      (action === 'start' ? state.status !== 'created' : action === 'resume' ? state.status !== 'paused' :
+        !['failed', 'cancelled'].includes(state.status))) throw new Error('The run cannot be started.');
     if (action === 'retry') retryTargets(store, state, options);
+    if (action === 'resume') resumeTargets(state, options);
     const pinned = action === 'start' && state.releaseId && checkedDirectory(releasePath(root, state.releaseId));
     const source = pinned || installation;
     const release = pinWorkerRelease(root, source);
     const code = releasePath(root, release.releaseId);
     if (action === 'start' && state.execution?.releaseId !== release.releaseId) throw new Error('The prepared engine is no longer available.');
     const args = [path.join(code, 'dist/run-worker.js'), '--run-id', id, '--data-dir', root, '--release-id', release.releaseId,
-      '--action', action, '--options', JSON.stringify(launchOptions.parse(options))];
+      '--action', action, '--options', JSON.stringify((action === 'resume' ? resumeRequest : launchOptions).parse(options))];
     if (fs.existsSync(studio.tracksRoot)) args.push('--tracks-dir', studio.tracksRoot);
     if (studio.registryFile) args.push('--registry', studio.registryFile);
     const dir = store.runDir(id), file = path.join(dir, '.launch.json'), token = randomUUID();
@@ -404,7 +459,7 @@ function suiteSlots(studio: BenchOrchestrator, id: string, file: string) {
   if (!receipt) return;
   const entries = receipt.runIds.map(r => studio.store.loadState(r));
   if (entries.some(r => !r || r.suiteId !== id)) throw new Error('Unexpected run in suite.');
-  const owned = entries.filter(r => r && ((!isTerminalRun(r) && r.status !== 'created') ||
+  const owned = entries.filter(r => r && ((!isTerminalRun(r) && r.status !== 'created' && r.status !== 'paused') ||
     studio.isActive(r.runId) || hasWorker(studio.store, r.runId) || foregroundOwner(studio.store.runDir(r.runId))));
   return { receipt, entries, free: receipt.parallel - owned.length };
 }
