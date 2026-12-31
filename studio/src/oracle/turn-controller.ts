@@ -250,7 +250,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     const attempt = new AbortController();
     const active = AbortSignal.any([signal, attempt.signal]);
     const revisions = new Map<number, AbortController>();
-    const guard = sleepGuard();
+    const guard = sleepGuard({ allowAsyncUserInput: !opts.docker && transport === 'app-server' });
     let stalled = false;
     // Serialize native and Forge decisions and drain them before the next attempt.
     let answers = Promise.resolve();
@@ -362,7 +362,19 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       let intent: TurnIntent;
       let question = '';
       let planBehaviors: string[] | undefined;
-      if (!turn.ok && (turn.transportInterrupted || turn.idleStalled || !result.finalMessage.trim())) {
+      const stalledQuestion = !turn.ok && !turn.transportInterrupted && !!turn.idleStalled &&
+        !!turn.awaitingUserInput && !!result.finalMessage.trim();
+      if (stalledQuestion) {
+        const route = await classify(result.finalMessage, signal);
+        if (route.intent === 'needs_human_or_owner') {
+          intent = route.intent;
+          question = route.question;
+          planBehaviors = route.planBehaviors;
+        } else {
+          result.warnings.push(...turn.errors);
+          intent = 'needs_env_recovery';
+        }
+      } else if (!turn.ok && (turn.transportInterrupted || turn.idleStalled || !result.finalMessage.trim())) {
         // Progress emitted before an idle stall is not a request to continue.
         result.warnings.push(...turn.errors);
         intent = 'needs_env_recovery';

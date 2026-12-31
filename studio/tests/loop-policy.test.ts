@@ -73,6 +73,60 @@ describe('conversation budget', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('retires tracked subagents on anonymous completion and interruption events', () => {
+    vi.useFakeTimers();
+    try {
+      const guard = sleepGuard();
+      const wait = (id: number) => {
+        const stalled = guard.stalled({ type: 'item.completed', item: { type: 'sleep', id } });
+        vi.advanceTimersByTime(6 * 60_000);
+        return stalled;
+      };
+      guard.stalled({ type: 'item.completed', item: { type: 'collab_tool_call', receiver_thread_ids: ['w1', 'w2'] } });
+      // A started+completed pair with the same id removes only one tracked worker.
+      guard.stalled({ type: 'item.started', item: { type: 'sub_agent_activity', kind: 'completed', id: 'done-1' } });
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', kind: 'completed', id: 'done-1' } });
+      for (let id = 0; id < 5; id++) expect(wait(id)).toBe(false);
+      // Anonymous interruption clears the last worker; an extra completion is a safe no-op.
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', kind: 'interrupted' } });
+      guard.stalled({ type: 'item.completed', item: { type: 'sub_agent_activity', kind: 'completed' } });
+      for (let id = 5; id < 8; id++) expect(wait(id)).toBe(false);
+      expect(wait(8)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('fast-stalls one-way request_user_input waits while leaving app-server turns unaffected', () => {
+    const oneWay = sleepGuard({ allowAsyncUserInput: false });
+    expect(oneWay.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } })).toBe(false);
+    expect(oneWay.stalled({ type: 'item.started', item: { type: 'sleep' } })).toBe(true);
+
+    // Subsequent workspace progress or reset clears the pending user-input state.
+    const progressed = sleepGuard({ allowAsyncUserInput: false });
+    progressed.stalled({ type: 'item.completed', item: { type: 'tool_call', tool: 'request_user_input' } });
+    progressed.stalled({ type: 'item.completed', item: { type: 'command_execution', command: 'node --test' } });
+    expect(progressed.stalled({ type: 'item.started', item: { type: 'tool_call', name: 'clock.sleep' } })).toBe(false);
+    progressed.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } });
+    progressed.reset();
+    expect(progressed.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'sleep_tool' } })).toBe(false);
+
+    // Active subagents still suppress fast-stall until cleared.
+    const withWorker = sleepGuard({ allowAsyncUserInput: false });
+    withWorker.stalled({ type: 'item.completed', item: { type: 'subagent_activity', agent_thread_id: 'w1', kind: 'started' } });
+    withWorker.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } });
+    expect(withWorker.stalled({ type: 'item.started', item: { type: 'sleep' } })).toBe(false);
+
+    // Default / app-server mode does not fast-stall on a single wait, unless transport falls back to exec.
+    for (const guard of [sleepGuard(), sleepGuard({ allowAsyncUserInput: true })]) {
+      guard.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } });
+      expect(guard.stalled({ type: 'item.started', item: { type: 'sleep' } })).toBe(false);
+    }
+    const fallback = sleepGuard({ allowAsyncUserInput: true });
+    fallback.stalled({ type: 'transport.fallback', transport: 'exec' });
+    fallback.stalled({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } });
+    fallback.stalled({ type: 'item.completed', item: { type: 'agent_message', text: 'Waiting on your answer.' } });
+    expect(fallback.stalled({ type: 'item.started', item: { type: 'tool_call', name: 'sleep' } })).toBe(true);
+  });
+
   it.each([
     { type: 'subagent_activity', agent_thread_id: 'child', kind: 'started' },
     { type: 'tool_call', name: 'Task' },

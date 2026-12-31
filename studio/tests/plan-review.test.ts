@@ -578,6 +578,69 @@ it('stops on an idle stall without routing an earlier progress message', async (
   expect(run).toMatchObject({ ok: false, turns: 1, timedOut: true, errors: ['Idle timeout.'] });
 });
 
+it('fast-stalls one-way request_user_input_async sleeps and routes the question to the owner on the same thread', async () => {
+  git(cwd, ['init', '-q', '-b', 'main']);
+  const question = 'Where can we ship?';
+  const { options, calls } = session([
+    { intent: 'needs_human_or_owner', question },
+    review(rule, ['ADR-12'], 'explicit_adr'),
+    done,
+  ]);
+  const prompts: string[] = [];
+  const threads: (string | null | undefined)[] = [];
+  const routes: string[] = [];
+  const run = await runTaskWithOracleLoop({
+    ...options,
+    transport: 'exec',
+    onRoute: intent => routes.push(intent),
+    turnRunner: async turn => {
+      prompts.push(turn.prompt);
+      threads.push(turn.resumeThreadId);
+      if (!turn.resumeThreadId) {
+        turn.onEvent?.({ type: 'item.completed', item: { type: 'agent_message', text: question } });
+        turn.onEvent?.({ type: 'item.completed', item: { type: 'tool_call', name: 'request_user_input_async' } });
+        turn.onEvent?.({ type: 'item.started', item: { type: 'sleep' } });
+        expect(turn.abortSignal?.aborted).toBe(true);
+        return { ...result(question), ok: false, cancelled: true, awaitingUserInput: true };
+      }
+      return result('Delivered.');
+    },
+  });
+  expect(run).toMatchObject({ ok: true, turns: 2, oracleTurns: 1, errors: [] });
+  expect(routes).toEqual(['needs_human_or_owner', 'completed']);
+  expect(threads).toEqual([null, 'scripted-thread']);
+  expect(prompts[1]).toBe(rule + ' [ADR-12]');
+  expect(calls).toHaveLength(3);
+});
+
+it.each([
+  ['non-question reply', more, { finalMessage: 'I am waiting for something.', transportInterrupted: false }, 1],
+  ['transport interruption', { intent: 'needs_human_or_owner', question: 'Where?' }, { finalMessage: 'Where?', transportInterrupted: true }, 0],
+  ['empty message', { intent: 'needs_human_or_owner', question: 'Where?' }, { finalMessage: '   ', transportInterrupted: false }, 0],
+])('falls back to environment recovery on stalled awaitingUserInput with %s', async (_, route, patch, expectedCalls) => {
+  git(cwd, ['init', '-q', '-b', 'main']);
+  const { options, calls } = session([route]);
+  const routes: string[] = [];
+  const run = await runTaskWithOracleLoop({
+    ...options,
+    onRoute: intent => routes.push(intent),
+    policy: { ...options.policy, maxEnvRecoveryNudges: 0, maxOuterTurns: 2 },
+    turnRunner: async () => ({
+      ...result(patch.finalMessage),
+      ok: false,
+      idleStalled: true,
+      timedOut: true,
+      awaitingUserInput: true,
+      transportInterrupted: patch.transportInterrupted,
+      errors: ['Repeated waits without progress or an outstanding decision.'],
+    }),
+  });
+  expect(calls).toHaveLength(expectedCalls);
+  expect(routes).toEqual(['needs_env_recovery']);
+  expect(run).toMatchObject({ ok: false, turns: 1, timedOut: true });
+  expect(run.warnings).toContain('Repeated waits without progress or an outstanding decision.');
+});
+
 it.each(['only for admins', 'not for guests', 'never for contractors'])('retains the right-hand plan qualifier but %s', async qualifier => {
   const { containsClause } = await import('../src/oracle/turn-supervisor.js');
   const text = 'Allow exports, but ' + qualifier + '.';
