@@ -40,9 +40,15 @@ export function estimateCharges(run: RunState, charges: Charge[]) {
 }
 
 export function armTokens(arm: ArmRunState) {
-  return [arm.onboarding, ...arm.tasks].reduce((s, t) => s + t.usage.totalTokens + (t.routerUsage?.totalTokens ?? 0) +
-    ('oracleUsage' in t ? t.oracleUsage?.totalTokens ?? 0 : 0), 0);
+  const steps = [arm.onboarding, ...arm.tasks, arm.interruptedUsage];
+  return steps.reduce((s, t) => s + (t?.usage.totalTokens ?? 0) + (t?.routerUsage?.totalTokens ?? 0) +
+    (t?.oracleUsage?.totalTokens ?? 0), 0);
 }
+
+export function tokenLimit(run: RunState, arm: ArmRunState) {
+  return arm.maxTotalTokens ?? run.config.maxTotalTokens;
+}
+
 export function estimateRun(run: RunState, now = Date.now()) {
   const arms = Object.values(run.arms), complete = arms.flatMap(a => a.tasks.filter(t => t.status === 'passed'));
   const unfinished = arms.filter(a => ['running', 'onboarding', 'pending'].includes(a.status));
@@ -53,6 +59,9 @@ export function estimateRun(run: RunState, now = Date.now()) {
   const charges: Charge[] = [];
   const activity: { armId: string; taskId: string; silentMs: number; warning: boolean }[] = [];
   for (const arm of arms) {
+    const prior = arm.interruptedUsage;
+    if (prior) charges.push([run.config.model, prior.usage], [run.profile.router.model, prior.routerUsage],
+      [run.profile.owner.model, prior.oracleUsage]);
     for (const task of [arm.onboarding, ...arm.tasks]) {
       charges.push([run.config.model, task.usage], [run.profile?.router.model, task.routerUsage]);
       if ('oracleUsage' in task) charges.push([run.profile?.owner.model, task.oracleUsage]);

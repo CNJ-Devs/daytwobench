@@ -298,7 +298,18 @@ interface OnboardingRecord extends StepRecord {
   skillMdDelta: number;
 }
 
+export const PauseReasonSchema = z.enum(['operator', 'budget_exceeded', 'quota_exhausted', 'rate_limited']);
+export type PauseReason = z.infer<typeof PauseReasonSchema>;
+export const ArmStatusSchema = z.enum(['pending', 'onboarding', 'running', 'paused', 'completed', 'failed', 'cancelled']);
+export const InterruptedUsageSchema = z.object({
+  usage: TokenUsageSchema, routerUsage: TokenUsageSchema, oracleUsage: TokenUsageSchema,
+});
+
 export interface ArmRunState {
+  pauseRequested?: boolean;
+  pauseReason?: PauseReason;
+  maxTotalTokens?: number;
+  interruptedUsage?: z.infer<typeof InterruptedUsageSchema>;
   unstarted?: boolean;
   exitReason?: import('../grader/horizon.js').ExitReason;
   horizonSurvived?: number;
@@ -312,7 +323,7 @@ export interface ArmRunState {
   armId: ArmId;
   displayName: string;
   paradigm: string;
-  status: 'pending' | 'onboarding' | 'running' | 'completed' | 'failed' | 'cancelled';
+  status: z.infer<typeof ArmStatusSchema>;
   repoDir: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -383,7 +394,11 @@ export interface OptionalChecks {
   handoffQaUnavailable?: true;
 }
 
-export const RunStatusSchema = z.enum(['created', 'gating', 'running', 'grading', 'completed', 'failed', 'cancelled']);
+export const RunStatusSchema = z.enum(['created', 'gating', 'running', 'paused', 'grading', 'completed', 'failed', 'cancelled']);
+export const ExecutionOptionsSchema = z.object({
+  autoGrade: z.boolean().optional(), skipHandoffQa: z.boolean().optional(), skipRework: z.boolean().optional(),
+});
+export type ExecutionOptions = z.infer<typeof ExecutionOptionsSchema>;
 
 export interface RunState extends HarnessIdentity, ExecutionHistory {
   branchDecisionSha256?: string;
@@ -408,6 +423,8 @@ export interface RunState extends HarnessIdentity, ExecutionHistory {
   trackTitle: string;
   config: RunConfig;
   status: z.infer<typeof RunStatusSchema>;
+  pauseReason?: PauseReason | 'mixed';
+  continuation?: ExecutionOptions;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

@@ -438,6 +438,35 @@ it('keeps only numeric HTTP status and Retry-After, discarding private headers a
   expect(Object.hasOwn(error, 'body')).toBe(false);
 });
 
+it.each(['code', 'type', 'rate', 'oversized'])('classifies a blind HTTP 429 without exposing its body (%s)', async field => {
+  const quota = field === 'code' || field === 'type';
+  const error = field === 'oversized' ? { code: 'insufficient_quota', message: secret.repeat(2000) } :
+    { [field]: 'insufficient_quota', message: secret };
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ error }, { status: 429 }));
+  const wait = vi.fn(async () => {});
+  const run = modelRunner(() => model('https://example.invalid'));
+  const failure = await withBackoffPolicy({ wait }, () => run({ ...input(), blind: true })).catch(e => e);
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toMatch(quota ? /quota exhausted/i : /HTTP 429.*retries exhausted/i);
+  expect(JSON.stringify(failure) + failure.message).not.toContain(secret);
+  expect(fetch).toHaveBeenCalledTimes(quota ? 1 : 4);
+  expect(wait).toHaveBeenCalledTimes(quota ? 0 : 3);
+});
+
+it('distinguishes the blind HTTP deadline from caller cancellation', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const signal = init!.signal!;
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    throw new Error('Request interrupted.');
+  });
+  const run = modelRunner(() => model('https://example.invalid'));
+  await expect(run({ ...input(), blind: true, timeoutSec: 0.01 })).rejects.toMatchObject({ name: 'TimeoutError' });
+  const controller = new AbortController();
+  const pending = run({ ...input(), blind: true, abortSignal: controller.signal });
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+});
+
 it('keeps the numeric status when the provider error stream cannot be cancelled', async () => {
   const body = new ReadableStream({ cancel() { throw new Error(secret); } });
   const response = new Response(body, { status: 429, headers: { 'retry-after': '19' } });

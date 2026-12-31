@@ -1,4 +1,4 @@
-import { estimateRun, isReworkBorrowedStep } from './run-cost.js';
+import { armTokens, estimateRun, isReworkBorrowedStep, tokenLimit } from './run-cost.js';
 export { isReworkBorrowedStep } from './run-cost.js';
 import type { ArmRunState, ExamManifest, OptionalChecks, OracleExchange, RunConfig, RunState, TaskRunRecord } from './types.js';
 
@@ -40,6 +40,20 @@ export function initialChecks(config: RunConfig): OptionalChecks {
 
 export function clearedGate(run: RunState) {
   return run.gateStatus === 'PASS' || (run.gateStatus === 'SKIPPED' && run.config.skipGate);
+}
+
+export function canPauseArm(run: RunState, arm: ArmRunState) {
+  return run.status === 'running' && ['pending', 'onboarding', 'running'].includes(arm.status);
+}
+
+export function runPauseReason(arms: ArmRunState[]): RunState['pauseReason'] {
+  const reasons = new Set(arms.filter(arm => arm.status === 'paused').map(arm => arm.pauseReason));
+  return reasons.size > 1 ? 'mixed' : reasons.values().next().value;
+}
+
+export function canResumeArm(run: RunState, armId: string) {
+  return (run.status === 'running' || run.status === 'paused') && clearedGate(run) && !run.hasVerdict &&
+    Object.hasOwn(run.arms, armId) && run.arms[armId].status === 'paused' && !requiresFullRetry(run, armId);
 }
 
 export function requiresFullRetry(run: RunState, armId?: string) {
@@ -85,7 +99,7 @@ export function pendingQuestions(run: RunState) {
 export function runSummary(run: RunState) {
   return {
     harness: run.harness, harnessVersion: run.harnessVersion, harnessDigest: run.harnessDigest,
-    branchedFrom: run.branchedFrom, runId: run.runId, status: run.status,
+    branchedFrom: run.branchedFrom, runId: run.runId, status: run.status, pauseReason: run.pauseReason,
     trackId: run.trackId, trackVersion: run.trackVersion, trackDigest: run.trackDigest,
     gateStatus: run.gateStatus, releaseId: run.releaseId, suiteId: run.suiteId,
     autoApproveEscalations: run.config.autoApproveEscalations === true, hasVerdict: run.hasVerdict, createdAt: run.createdAt, finishedAt: run.finishedAt,
@@ -109,6 +123,8 @@ export function runProgress(run: RunState, origin: string, ownedHere: boolean) {
   }));
   const arms = all.map(arm => ({
     armId: arm.armId, status: arm.status, exitReason: arm.exitReason, horizonSurvived: arm.horizonSurvived, onboarding: arm.onboarding.status, error: arm.error,
+    pauseRequested: arm.pauseRequested, pauseReason: arm.pauseReason,
+    maxTotalTokens: tokenLimit(run, arm), usedTokens: armTokens(arm),
     passed: arm.tasks.filter(t => isDeliveredPassed(run, arm, t)).length,
     failed: arm.tasks.filter(t => t.status === 'failed').length,
     cancelled: arm.tasks.filter(t => t.status === 'cancelled').length,

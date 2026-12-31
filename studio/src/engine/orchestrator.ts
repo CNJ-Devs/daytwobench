@@ -1,21 +1,22 @@
 import { DiagnosticError } from '../core/diagnostics.js';
 import { defaultHarness } from '../core/harness-contract.js';
-import { retryAutoGrade, retryTargets, withRunOwner, type RetryOptions } from './detached.js';
-import { initialChecks, isActiveStep, requireRunSequence } from '../core/run-progress.js';
+import { resumeRequest, resumeTargets, retryAutoGrade, retryTargets, withRunOwner, type ResumeOptions, type RetryOptions } from './detached.js';
+import { canPauseArm, initialChecks, isActiveStep, requireRunSequence, runPauseReason } from '../core/run-progress.js';
 import { displayPath } from '../core/public-output.js';
 import { foregroundOwner } from '../core/ownership-lock.js';
 import { hasWorker } from '../core/worker-channel.js';
 import { engineIdentity } from '../core/release-info.js';
 import { archiveVerdict, loadDataRegistry, rememberExecution } from '../core/provenance.js';
-import { armTokens } from '../core/run-cost.js';
+import { armTokens, tokenLimit } from '../core/run-cost.js';
 import { runModel } from '../core/models.js';
 import { assertSet, catalogPins, checkPinned, checkReviewedCatalog, checkRevisions, hasKnowledge, reviewCatalog, reviewedRevisions, reviewedTrackDigest } from './compat-check.js';
 import { captureCorrections, recordCorrection } from './branch-decision.js';
 import { checkpointCli } from '../forge/runtime.js';
-import { checkpoint, pendingArm, pendingRun, pendingTask, restorePoint, resumePoint, type ResumePoint } from './checkpoint.js';
+import { checkpoint, commitResume, interruptedUsage, pausedPoint, pendingArm, pendingRun, pendingTask, restorePoint, resumePoint, type ResumePoint } from './checkpoint.js';
 import { CompatibilityError, poWarnings } from '../core/compatibility.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { setImmediate as yieldToControls } from 'node:timers/promises';
 import { canEvaluate, recordHorizon } from '../grader/horizon.js';
 import path from 'node:path';
 import { WorkflowStore, snapshotWorkflow, isWorkflowAdapter } from '../adapters/declarative.js';
@@ -28,7 +29,7 @@ import { saveHarness } from '../core/harness-registry.js';
 import { agentTransport } from '../core/transport.js';
 import { ToolStore } from '../core/tools.js';
 import { captureProtectedPaths } from '../core/protected-paths.js';
-import { requireValid, type Pack } from '../core/packs.js';
+import { CatalogError, requireValid, type Pack } from '../core/packs.js';
 import { sealIsolatedCodexHome, unchangedByRedaction } from '../core/codex-home.js';
 import { analyzeRepoDocsAndAnchors, commitAllChanges, extractCommitMessage, gitHead, gitRaw, initRepoFromSeed } from '../core/git.js';
 import { hashBuffer, seedDigest } from '../core/hash.js';
@@ -41,16 +42,26 @@ import { verificationOwner } from '../grader/docker-offline.js';
 import { deliverTask, startTask } from '../forge/delivery.js';
 import { checkedDirectory } from '../core/safe-files.js';
 import { RunStore } from '../core/store.js';
-import { RunConfigSchema, type ArmId, type ArmRunState, type RunInput, type RunState } from '../core/types.js';
+import { ExecutionOptionsSchema, RunConfigSchema, type ArmId, type ArmRunState, type ExecutionOptions,
+  type PauseReason, type RunInput, type RunState } from '../core/types.js';
 import { captureAssessment, loadExamManifest, runExamGate } from '../gate/exam-gate.js';
 import { gradeRun, gradingPlan, type GradeRequest } from '../grader/runner.js';
 import { checkProtectedFiles, effectivePolicy, failIntegrity, restoreRuntime, runStage, withArmSlots, type RuntimeDependencies, type Suspend } from './task-runtime.js';
 
-type ExecutionOptions = Pick<RetryOptions, 'autoGrade' | 'skipHandoffQa' | 'skipRework'>;
-
 function captureRunInputs(dir: string, studioRoot: string) {
   const seed: Pack = new Map();
   return { ...captureAssessment(dir, seed, studioRoot), seed };
+}
+
+// Use the same eligibility for tool preflight and automatic grading. A stopped
+// delivery may only produce local scores for a completed sibling.
+function automaticGrading(state: RunState, { skipHandoffQa, skipRework }: ExecutionOptions) {
+  const arms = Object.values(state.arms);
+  if (arms.some(arm => arm.status === 'paused')) return;
+  const plan = gradingPlan({ skipHandoffQa, skipRework }, state);
+  const stopped = arms.some(arm => arm.exitReason === 'stopped_by_operator' || arm.pauseRequested);
+  if (stopped && (plan.runQa || plan.runRework || !arms.some(arm => arm.status === 'completed'))) return;
+  return plan;
 }
 
 interface RunSource extends ReturnType<typeof captureRunInputs> {
@@ -58,6 +69,7 @@ interface RunSource extends ReturnType<typeof captureRunInputs> {
   state: RunState;
 }
 interface RetryPlan extends RunSource {
+  resume?: ResumeOptions;
   required: ArmId[];
   autoGrade: boolean;
   runQa: boolean;
@@ -70,7 +82,10 @@ export class BenchOrchestrator {
   public readonly workflows: WorkflowStore;
   public readonly tracksRoot: string;
   public readonly store: RunStore;
-  private armControllers = new Map<string, Map<string, AbortController>>();
+  private deliveries = new Map<string, {
+    controllers: Map<ArmId, AbortController>;
+    resume: (options: ResumeOptions) => RunState;
+  }>();
   private abortControllers = new Map<string, { controller: AbortController; state?: RunState }>();
 
   public readonly registryFile?: string;
@@ -286,10 +301,44 @@ export class BenchOrchestrator {
   }
 
   public cancelArm(runId: string, armId: string) {
-    const controller = this.armControllers.get(runId)?.get(armId);
-    if (!controller || controller.signal.aborted) return false;
+    const controller = this.deliveries.get(runId)?.controllers.get(armId);
+    const arm = this.abortControllers.get(runId)?.state?.arms[armId];
+    if (!arm || !controller || controller.signal.aborted || arm.status === 'paused') return false;
+    delete arm.pauseRequested;
     controller.abort(new Error('Stopped by operator.'));
     return true;
+  }
+
+  public pauseArm(runId: string, armId: ArmId) {
+    const state = this.abortControllers.get(runId)?.state;
+    const controller = this.deliveries.get(runId)?.controllers.get(armId);
+    if (!state || !controller || controller.signal.aborted) return false;
+    const arm = state.arms[armId];
+    if (!canPauseArm(state, arm)) return false;
+    if (arm.status === 'pending') this.parkArm(state, arm, 'operator');
+    else if (!arm.pauseRequested) {
+      arm.pauseRequested = true;
+      this.store.publishArmStatus(state, arm, { pauseRequested: true });
+    }
+    return true;
+  }
+
+  public pauseRun(runId: string) {
+    const ids = this.deliveries.get(runId)?.controllers.keys();
+    if (!ids) return false;
+    let accepted = false;
+    for (const id of ids) if (this.pauseArm(runId, id)) accepted = true;
+    return accepted;
+  }
+
+  private parkArm(state: RunState, arm: ArmRunState, reason: PauseReason) {
+    delete arm.pauseRequested;
+    arm.pauseReason = reason;
+    arm.status = 'paused';
+    arm.finishedAt = null;
+    arm.error = null;
+    recordHorizon(arm);
+    this.store.publishArmStatus(state, arm, { pauseReason: reason, exitReason: arm.exitReason });
   }
 
   public cancelRun(runId: string): boolean {
@@ -320,26 +369,28 @@ export class BenchOrchestrator {
     return { state, ...source };
   }
 
-  private prepareRetry(runId: string, opts: RetryOptions): RetryPlan {
-    if (this.isActive(runId)) throw new Error(`Run ${runId} is still active; cancel it before retrying.`);
-    const source = this.loadRunSource(runId);
+  private prepareRetry(runId: string, opts: RetryOptions, resume?: ResumeOptions, live?: RunSource): RetryPlan {
+    if (!live && this.isActive(runId)) throw new Error(`Run ${runId} is still active; cancel it before retrying.`);
+    const source = live ?? this.loadRunSource(runId);
     const { state, manifest } = source;
-    const targetArms = retryTargets(this.store, state, opts);
-    const autoGrade = retryAutoGrade(this, state, opts.autoGrade);
+    if (resume && !live && state.status !== 'paused') throw new CatalogError('The run is not paused.', 409);
+    const targetArms = resume ? resumeTargets(state, resume) : retryTargets(this.store, state, opts);
+    const checks = resume && !live ? state.continuation ?? opts : opts;
+    const autoGrade = retryAutoGrade(this, state, checks.autoGrade);
     // The reset removes integrity failures only for the arms being retried.
     const retained = state.integrityFailures?.filter(reason => !targetArms.some(id => reason.startsWith(id + '/')));
     const projected: RunState = { ...state, status: 'running', integrityFailures: retained, arms: { ...state.arms } };
-    for (const id of targetArms) projected.arms[id] = { ...state.arms[id], status: 'completed' };
-    const plan = autoGrade && canEvaluate(projected) ? gradingPlan({
-      skipRework: opts.skipRework, skipHandoffQa: opts.skipHandoffQa,
-    }, projected) : undefined;
+    for (const id of targetArms) projected.arms[id] = {
+      ...state.arms[id], status: 'completed', exitReason: undefined, pauseRequested: undefined,
+    };
+    const plan = autoGrade && canEvaluate(projected) ? automaticGrading(projected, checks) : undefined;
     const required = plan?.runRework && targetArms.length ? state.config.arms : targetArms;
     checkPinned(this, state, manifest, required);
     if (opts.fromCheckpoint && opts.full) throw new Error('Choose a checkpoint or full retry.');
-    const points = new Map(targetArms.map(id => [id, resumePoint(state.arms[id], opts)]));
+    const points = new Map(targetArms.map(id => [id, resume ? pausedPoint(state.arms[id]) : resumePoint(state.arms[id], opts)]));
     const count = state.branchedFrom && points.get(state.branchedFrom.armId)?.count;
     const corrections = captureCorrections(this.store, state, plan?.runRework ? 0 : count);
-    return { ...source, corrections, targetArms, points, required, autoGrade, runQa: !!plan?.runQa };
+    return { ...source, corrections, targetArms, points, required, autoGrade, runQa: !!plan?.runQa, resume };
   }
 
   public async checkRetryTools(runId: string, opts: RetryOptions = {}, signal?: AbortSignal) {
@@ -366,6 +417,33 @@ export class BenchOrchestrator {
     }, signal);
   }
 
+  public async preflightResume(runId: string, opts: ResumeOptions = {}, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const plan = this.prepareRetry(runId, {}, resumeRequest.parse(opts));
+    await this.verifyRetryTools(plan, signal);
+    return { runQa: plan.runQa };
+  }
+
+  public resumeActive(runId: string, opts: ResumeOptions = {}) {
+    const delivery = this.deliveries.get(runId);
+    if (!delivery) return false;
+    delivery.resume(resumeRequest.parse(opts));
+    return true;
+  }
+
+  // The current owner accepts a live arm into its queue. A settled run needs
+  // new exclusive ownership and a freshly prepared isolated runtime.
+  public async resumeRun(runId: string, opts: ResumeOptions = {}, signal?: AbortSignal): Promise<RunState> {
+    signal?.throwIfAborted();
+    const request = resumeRequest.parse(opts);
+    const delivery = this.deliveries.get(runId);
+    if (delivery) return delivery.resume(request);
+    return withRunOwner(this.store, runId, 'run', async () => {
+      const plan = this.prepareRetry(runId, {}, request);
+      return this.execute(plan, { ...plan.state.continuation, autoGrade: plan.autoGrade }, signal);
+    }, signal);
+  }
+
   public executeRun(runId: string, opts: ExecutionOptions = {}, signal?: AbortSignal): Promise<RunState> {
     return withRunOwner(this.store, runId, 'run', async () => {
       const source = this.loadRunSource(runId);
@@ -388,37 +466,57 @@ export class BenchOrchestrator {
     prepareRunRuntime(state, runDir, { stage: true, gate, judge });
   }
 
-  private resetArms({ state, targetArms, points }: RetryPlan, runDir: string) {
+  private resetArms({ state: current, targetArms, points, resume }: RetryPlan, runDir: string) {
+    // Keep the live owner's state untouched until the disk commit succeeds.
+    // Running siblings retain their original arm and task references.
+    const resumedFrom = [...current.resumedFrom ?? []];
+    const state: RunState = { ...current, arms: { ...current.arms }, config: { ...current.config }, resumedFrom };
     // Every migration must be ready before replacing any of the shared verdict's inputs.
     const prepared = targetArms.map(armId => {
       const arm = state.arms[armId];
       const armDir = path.join(runDir, 'arms', armId);
       checkedDirectory(armDir);
-      const point = points.get(armId);
-      if (point && !checkpointCli(arm, point.count, 'prepare')) throw new Error('Forge CLI checkpoint verification failed.');
+      // Outside the live owner, tool probes and runtime setup can yield after preflight.
+      const point = resume && state.status === 'paused' ? pausedPoint(arm) : points.get(armId) ?? null;
+      if (!resume && point && !checkpointCli(arm, point.count, 'prepare')) throw new Error('Forge CLI checkpoint verification failed.');
       return { armId, arm, armDir, point };
     });
+    const runLimit = resume?.maxTotalTokens !== undefined && !resume.armId && state.status === 'paused';
+    if (runLimit) state.config.maxTotalTokens = resume.maxTotalTokens;
     rememberExecution(state, engineIdentity());
     state.releaseId = state.execution!.releaseId;
     for (const { armId, arm, point } of prepared) {
-      (state.resumedFrom ??= []).push({
+      resumedFrom.push({
         armId, taskId: point?.taskId, postCommit: point?.postCommit, timestamp: new Date().toISOString(), full: !point,
       });
       // Rebuild the suffix from its inputs. Never carry a previous attempt's result into a retry.
       const tasks = arm.tasks.map((task, index) => point && index < point.count ? task : pendingTask(task));
       const next = pendingArm(armId, arm, arm.repoDir, tasks, point ? arm : undefined);
       if (point) next.startedAt = arm.startedAt;
+      if (resume) {
+        const usage = interruptedUsage(arm, point);
+        if (usage.usage.totalTokens || usage.routerUsage.totalTokens || usage.oracleUsage.totalTokens)
+          next.interruptedUsage = usage;
+        if (!runLimit) next.maxTotalTokens = resume.maxTotalTokens ?? arm.maxTotalTokens;
+      }
       state.arms[armId] = next;
       state.integrityFailures = state.integrityFailures?.filter(reason => !reason.startsWith(armId + '/'));
     }
     state.finishedAt = null;
+    state.pauseReason = undefined;
+    state.continuation = undefined;
     state.hasVerdict = false;
-    delete state.verdictSha256;
+    state.verdictSha256 = undefined;
     state.optionalChecks = initialChecks(state.config);
     state.status = 'running';
     state.error = null;
+    const publish = () => {
+      this.store.saveState(state);
+      Object.assign(current, state);
+    };
+    if (resume) return commitResume(runDir, prepared, publish);
     // Invalidate the previous delivery before removing any history or receipts.
-    this.store.saveState(state);
+    publish();
     archiveVerdict(runDir);
     for (const { arm, armDir, point } of prepared) {
       if (point) restorePoint(arm, point);
@@ -502,14 +600,13 @@ export class BenchOrchestrator {
       }
 
       state.status = 'running';
-      this.store.publishRunStatus(state, retry ? { retryingArms: source.targetArms } : undefined);
       const ids = retry ? source.targetArms : state.config.arms;
       return await this.runArms(source, ids, signal, opts);
     } catch (error) {
       const latest = this.store.loadState(runId);
       if (preparingRetry && signal.aborted) return latest ?? state;
       const message = error instanceof Error ? error.message : retry ? 'Retry failed.' : String(error);
-      if (latest && ['cancelled', 'failed'].includes(latest.status) &&
+      if (latest && ['cancelled', 'failed', 'paused'].includes(latest.status) &&
           (preparingRetry || !retry || latest.finishedAt !== state.finishedAt)) {
         if (preparingRetry) {
           // Setup failed before the reset was published. Keep the original attempt,
@@ -523,12 +620,15 @@ export class BenchOrchestrator {
         }
         return latest;
       }
-      state.status = signal.aborted ? 'cancelled' : 'failed';
-      state.error = message;
-      state.finishedAt = new Date().toISOString();
-      if (signal.aborted) this.settleCancelledArms(state);
-      this.store.publishRunStatus(state, { error: state.error });
-      return state;
+      // If saveState() committed the reset before throwing, record the failure on the published state
+      // instead of overwriting it with the stale pre-reset snapshot.
+      const target = preparingRetry && latest?.status === 'running' ? latest : state;
+      target.status = signal.aborted ? 'cancelled' : 'failed';
+      target.error = message;
+      target.finishedAt = new Date().toISOString();
+      if (signal.aborted) this.settleCancelledArms(target);
+      this.store.publishRunStatus(target, { error: target.error });
+      return target;
     } finally {
       this.abortControllers.delete(runId);
       sealIsolatedCodexHome(state.codexHomeDir);
@@ -538,42 +638,76 @@ export class BenchOrchestrator {
   private async runArms(source: RunSource, ids: ArmId[], signal: AbortSignal, opts: ExecutionOptions) {
     const { state } = source;
     const controllers = new Map(ids.map(id => [id, new AbortController()]));
-    this.armControllers.set(state.runId, controllers);
     const stop = (id: string) => {
       const arm = state.arms[id];
+      delete arm.pauseRequested;
+      delete arm.pauseReason;
       arm.exitReason = 'stopped_by_operator';
       this.interruptArm(arm, 'failed', 'Stopped by operator.');
       recordHorizon(arm);
       this.store.publishArmStatus(state, arm, { exitReason: arm.exitReason });
     };
-    for (const [id, controller] of controllers) {
+    const listen = (id: ArmId, controller: AbortController) => {
       controller.signal.addEventListener('abort', () => {
         if (state.arms[id].status === 'pending') stop(id);
       }, { once: true });
-    }
+    };
+    for (const [id, controller] of controllers) listen(id, controller);
     try {
       await withArmSlots(ids, state.config.concurrency, signal, async (id, suspend) => {
         const local = controllers.get(id)!.signal;
-        // Queued arms settle in the abort listener. Only an in-flight task needs to drain here.
-        if (!local.aborted) {
-          await this.runSingleArm(source, id, suspend, AbortSignal.any([signal, local]));
+        const combined = AbortSignal.any([signal, local]);
+        // A queued pause needs no provisioning. A synchronous listener can
+        // also resume the arm as soon as its checkpoint is published.
+        const pending = () => state.arms[id].status === 'pending';
+        while (!combined.aborted && pending()) {
+          await this.runSingleArm(source, id, suspend, combined);
           if (local.aborted && !signal.aborted && state.arms[id].status !== 'completed') stop(id);
         }
         controllers.delete(id);
+      }, submit => {
+        this.deliveries.set(state.runId, { controllers, resume: request => {
+          signal.throwIfAborted();
+          const plan = this.prepareRetry(state.runId, opts, request, source);
+          requireReadyAdapters(this.studioRoot, plan.required, id => this.armAdapter(state, id), state.isolationMode);
+          this.resetArms(plan, this.store.runDir(state.runId));
+          for (const id of plan.targetArms) {
+            if (controllers.has(id)) continue;
+            const controller = new AbortController();
+            controllers.set(id, controller);
+            listen(id, controller);
+            submit(id);
+          }
+          this.store.publishRunStatus(state, { retryingArms: plan.targetArms });
+          return state;
+        } });
+        // Listeners must be able to stop even the first queued arm.
+        this.store.publishRunStatus(state, 'points' in source ? { retryingArms: ids } : undefined);
       });
     } finally {
-      this.armControllers.delete(state.runId);
+      this.deliveries.delete(state.runId);
     }
     const arms = Object.values(state.arms);
     if (!signal.aborted) {
       for (const arm of arms) recordHorizon(arm);
+      const reason = runPauseReason(arms);
+      if (reason) {
+        state.status = 'paused';
+        state.continuation = ExecutionOptionsSchema.parse(opts);
+        state.pauseReason = reason;
+        state.finishedAt = null;
+        this.store.publishRunStatus(state);
+        return state;
+      }
+      const grade = (state.integrityFailures?.length || (opts.autoGrade ?? state.autoGrade ?? true) && canEvaluate(state)) &&
+        automaticGrading(state, opts);
+      for (const arm of arms) delete arm.pauseRequested;
       this.store.saveState(state);
-    }
-    if (!signal.aborted && (state.integrityFailures?.length ||
-        ((opts.autoGrade ?? state.autoGrade ?? true) && canEvaluate(state)))) {
-      const { skipHandoffQa, skipRework } = opts;
-      await this.evaluate(state.runId, signal, { skipHandoffQa, skipRework }, true, source.corrections);
-      return this.store.loadState(state.runId) ?? state;
+      if (grade) {
+        const { skipHandoffQa, skipRework } = opts;
+        await this.evaluate(state.runId, signal, { skipHandoffQa, skipRework }, true, source.corrections);
+        return this.store.loadState(state.runId) ?? state;
+      }
     }
     state.status = signal.aborted ? 'cancelled' : arms.every(a => a.status === 'completed') ? 'completed' : 'failed';
     state.error = arms.filter(a => a.status === 'failed').map(a => `${a.armId}: ${a.error}`).join(' | ') || null;
@@ -626,7 +760,9 @@ export class BenchOrchestrator {
   public settleCancelledArms(state: RunState) {
     const finishedAt = state.finishedAt ?? new Date().toISOString();
     for (const arm of Object.values(state.arms)) {
-      if (arm.status === 'pending') {
+      delete arm.pauseRequested;
+      delete arm.pauseReason;
+      if (arm.status === 'pending' || arm.status === 'paused') {
         if (!arm.startedAt && !arm.seedCommit && !arm.onboarding.postCommit && !fs.existsSync(arm.repoDir)) arm.unstarted = true;
         arm.status = 'cancelled';
         arm.exitReason ??= 'stopped_by_operator';
@@ -645,6 +781,7 @@ export class BenchOrchestrator {
   }
 
   private interruptArm(arm: ArmRunState, status: 'failed' | 'cancelled', error: string) {
+    delete arm.pauseReason;
     arm.status = status;
     arm.error = error;
     arm.finishedAt = new Date().toISOString();
@@ -738,6 +875,11 @@ export class BenchOrchestrator {
         armState.onboarding.metaOrSpecMdDelta = afterDocs.specOrArchiveMdLines - beforeDocs.specOrArchiveMdLines;
         armState.onboarding.skillMdDelta = afterDocs.skillMdLines - beforeDocs.skillMdLines;
 
+        if (!obRes.ok && !abortSignal.aborted && (armState.pauseReason || armState.exitReason === 'budget_exceeded')) {
+          armState.onboarding.postCommit = null;
+          armState.onboarding.status = 'pending';
+          return this.parkArm(state, armState, armState.pauseReason ?? 'budget_exceeded');
+        }
         if (!obRes.ok) {
           armState.onboarding.status = abortSignal.aborted ? 'cancelled' : 'failed';
           armState.onboarding.error = obRes.errors[0] ?? `Onboarding exited with error (seed=${seedCommit.slice(0, 7)})`;
@@ -750,22 +892,27 @@ export class BenchOrchestrator {
         }
 
         armState.onboarding.status = checkpoint(armDir, armState.onboarding);
-      } else {
+      } else if (armState.tasks.some(task => task.status !== 'passed')) {
+        // Setup already owns a slot. A pause must drain it before this arm
+        // becomes eligible for another continuation.
+        armState.status = 'running';
         await restoreRuntime(runtime, adapter, undefined, provisioned);
       }
       armState.startedAt ??= new Date().toISOString();
       armState.status = 'running';
       this.store.publishArmStatus(state, armState);
+      await yieldToControls();
 
       // Each task opens a clean session on the preceding merge.
       for (const task of manifest.tasks) {
         if (abortSignal.aborted) break;
         const rec = armState.tasks.find((t) => t.taskId === task.id)!;
         if (rec.status === 'passed') continue;
-        if (state.config.maxTotalTokens && armTokens(armState) >= state.config.maxTotalTokens) {
+        if (armState.pauseRequested) return this.parkArm(state, armState, 'operator');
+        const cap = tokenLimit(state, armState);
+        if (cap && armTokens(armState) >= cap) {
           armState.exitReason = 'budget_exceeded';
-          armState.error = 'The workflow token budget was reached.';
-          break;
+          return this.parkArm(state, armState, 'budget_exceeded');
         }
         const ticketText = ticket(task.file);
         const started = startTask(ctx, task, ticketText);
@@ -827,6 +974,12 @@ export class BenchOrchestrator {
         rec.binIntegrityAfter = [...adapter.verifyIntegrity(ctx), forgeIntegrity(ctx)];
         rec.commandCount = taskRes.commands.length;
         rec.lastMessage = taskRes.finalMessage.slice(-1200);
+        if (!abortSignal.aborted && !taskRes.ok && (armState.pauseReason || armState.exitReason === 'budget_exceeded')) {
+          rec.status = 'pending';
+          rec.threadId = null;
+          this.store.publishStepStatus(state, armId, rec, { elapsedMs: rec.elapsedMs, usage: rec.usage });
+          return this.parkArm(state, armState, armState.pauseReason ?? 'budget_exceeded');
+        }
         if (taskRes.cancelled || abortSignal.aborted) rec.status = 'cancelled';
         else if (taskRes.ok && !deliveryError) rec.status = checkpoint(armDir, rec);
         else rec.status = 'failed';
@@ -838,8 +991,12 @@ export class BenchOrchestrator {
           armState.error = rec.error;
           break;
         }
+        // Service control messages queued during synchronous Git and receipt writes.
+        await yieldToControls();
       }
 
+      if (armState.pauseRequested && !abortSignal.aborted && armState.tasks.every(t => t.status === 'passed'))
+        return this.parkArm(state, armState, 'operator');
       const anyFailed = !!armState.exitReason || armState.tasks.some(t => t.status === 'failed' || t.status === 'cancelled');
       armState.status = abortSignal.aborted ? 'cancelled' : anyFailed ? 'failed' : 'completed';
       if (armState.status === 'cancelled') armState.exitReason ??= 'stopped_by_operator';
