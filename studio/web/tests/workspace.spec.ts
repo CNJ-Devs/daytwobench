@@ -167,7 +167,7 @@ test('the language menu is keyboard accessible, persistent and responsive in all
   for (const code of locales) {
     const t = catalog[code];
     await language(page, code);
-    await expect(page.locator('.nav-tabs [role=tab]')).toHaveText([t.launcher, t.live, t.forge, t.evidence]);
+    await expect(page.locator('.nav-tabs [role=tab]')).toHaveText([t.navLauncher, t.navForge, t.navReports]);
     await expect(page.locator('#sandbox')).toHaveAccessibleName(t.sandbox);
     await layout(page, code === 'ja' || code === 'ko' ? 'launch-' + code : undefined);
   }
@@ -399,7 +399,7 @@ test('a real HTTP reply resumes a suspended arm, merges PRs and renders six repo
   await audit(page);
   await button(page, catalog.en.proofBlind).click();
   await expect(primary).toContainText('Entry 1');
-  const review = page.getByRole('tabpanel', { name: catalog.en.evidence });
+  const review = page.getByRole('tabpanel', { name: catalog.en.navReports });
   await expect(page.getByRole('tabpanel')).toHaveCount(1);
   await expect(review).not.toContainText(/fixture[- ]alpha|agent.default/i);
   await expect(review.locator('[data-arm=fixture-alpha]')).toHaveCount(0);

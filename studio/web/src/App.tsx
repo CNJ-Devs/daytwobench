@@ -3,7 +3,7 @@ import { useLiveActivity } from '@/components/RunOperations';
 import { ThemePicker, useTheme } from '@/components/ThemePicker';
 import { LanguagePicker } from '@/components/LanguagePicker';
 import { useEffect, useState, type SyntheticEvent } from 'react';
-import { BarChart3, GitPullRequest, LayoutGrid, Radio } from 'lucide-react';
+import { ChartNoAxesCombined, GitBranch, Rocket } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { ErrorNote, Loading, Placeholder } from '@/components/shared';
@@ -15,8 +15,9 @@ import { Evidence } from '@/pages/Evidence';
 import type { CatalogResponses, RunState } from '@/types';
 
 const pages = [
-  ['launcher', LayoutGrid], ['live', Radio],
-  ['forge', GitPullRequest], ['evidence', BarChart3],
+  ['launcher', Rocket, 'navLauncher'],
+  ['forge', GitBranch, 'navForge'],
+  ['evidence', ChartNoAxesCombined, 'navReports'],
 ] as const;
 
 // Roving focus can match :focus-visible on a pointer press. Keep the real
@@ -33,7 +34,9 @@ function Workspace() {
   const { t, locale, setLocale } = useI18n();
   const query = useQuery();
   const activity = useLiveActivity();
-  const tab = pages.find(([id]) => id === query.get('tab'))?.[0] ?? 'launcher';
+  const requested = query.get('tab');
+  const tab = requested === 'live' ? 'live' : pages.find(([id]) => id === requested)?.[0] ?? 'launcher';
+  const navTab = tab === 'live' ? 'launcher' : tab;
   const { mode, effective } = useTheme();
   const adapters = useResource<CatalogResponses['workflow']>('/api/adapters');
   const refreshAdapters = adapters.refresh;
@@ -63,7 +66,7 @@ function Workspace() {
   const missing = !!target && !run && !catalog.loading;
   const error = adapters.error ?? tracks.error ?? catalog.error;
   useEffect(() => { document.title = `${t(tab)} · DayTwoBench Studio`; }, [tab, t]);
-  return <Tabs value={tab} onValueChange={v => showPage(v as Page)} className="app">
+  return <Tabs value={navTab} onValueChange={v => showPage(v as Page)} className="app">
     <a href="#main" className="skip" onClick={event => {
       event.preventDefault();
       document.getElementById('main')?.focus();
@@ -76,13 +79,15 @@ function Workspace() {
         <TabsList variant="line" className="nav-tabs" aria-label={t('workspace')}>
           {/* The trigger focuses itself on mousedown. Letting the list handle
               the same press again makes it swallow the next Tab entry. */}
-          {pages.map(([id, Icon]) => <TabsTrigger key={id} value={id} aria-label={t(id)} aria-describedby={id === 'live' ? 'run-activity' : undefined}
+          {pages.map(([id, Icon, label]) => <TabsTrigger key={id} value={id} aria-label={t(label)}
+            aria-describedby={id === 'launcher' ? 'run-activity' : undefined}
+            onClick={() => { if (tab === 'live' && id === 'launcher') showPage('launcher'); }}
             onMouseDown={event => event.stopPropagation()}
             onPointerDown={event => {
               if (event.button === 0 && !event.ctrlKey) event.currentTarget.dataset.pointerFocus = '';
             }}
             onPointerCancel={clearPointerFocus} onBlur={clearPointerFocus} onKeyDownCapture={clearPointerFocus}>
-            <Icon aria-hidden="true" />{t(id)}{id === 'live' && activity.badge}
+            <Icon aria-hidden="true" />{t(label)}{id === 'launcher' && activity.badge}
           </TabsTrigger>)}
         </TabsList>
         <span id="run-activity" hidden>{activity.label}</span>
@@ -95,18 +100,20 @@ function Workspace() {
     </header>
     <main id="main" className="frame workspace" tabIndex={-1}>
       {error && <ErrorNote message={error} retry={() => { adapters.refresh(); tracks.refresh(); catalog.refresh(); }} />}
-      <TabsContent value="launcher" forceMount hidden={tab !== 'launcher'}>
-        {adapters.data && tracks.data ? <Launcher refreshTracks={tracks.refresh} refreshAdapters={adapters.refresh}
-          tracks={tracks.data.tracks} adapters={adapters.data.adapters}
-          runs={runs} onCreated={run => { setNewRun(run); catalog.refresh(); }} /> : !error && <Loading />}
+      <TabsContent value="launcher" forceMount hidden={navTab !== 'launcher'}>
+        <div hidden={tab !== 'launcher'}>
+          {adapters.data && tracks.data ? <Launcher refreshTracks={tracks.refresh} refreshAdapters={adapters.refresh}
+            tracks={tracks.data.tracks} adapters={adapters.data.adapters}
+            runs={runs} onCreated={run => { setNewRun(run); catalog.refresh(); }} /> : !error && <Loading />}
+        </div>
+        {tab === 'live' && (missing ? null : run ? <Live key={run.runId} run={run} runs={runs} refresh={catalog.refresh} /> :
+          catalog.loading ? <Loading /> : <NoRuns title={t('live')} />)}
       </TabsContent>
       {tab !== 'launcher' && missing && <div className="page">
         <h1>{t(tab)}</h1><Placeholder title={t('error.runMissing')}>
           <Button onClick={() => showPage('launcher', { run: null })}>{t('openLauncher')}</Button>
         </Placeholder>
       </div>}
-      <TabsContent value="live">{missing ? null : run ? <Live key={run.runId} run={run} runs={runs} refresh={catalog.refresh} /> :
-        catalog.loading ? <Loading /> : <NoRuns title={t('live')} />}</TabsContent>
       <TabsContent value="forge">{missing ? null : run ? <Forge key={run.runId} run={run} runs={runs} /> :
         catalog.loading ? <Loading /> : <NoRuns title={t('forge')} />}</TabsContent>
       <TabsContent value="evidence">{!missing && <Evidence runs={runs} loading={catalog.loading} />}</TabsContent>

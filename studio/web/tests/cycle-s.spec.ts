@@ -139,12 +139,12 @@ test('a delayed preflight stays available without opening above another page', a
   const started = page.waitForRequest('**/api/tracks/*/gate');
   await button(page, t.preflight).click();
   await started;
-  await page.getByRole('tab', { name: t.evidence }).click();
+  await page.getByRole('tab', { name: t.navReports }).click();
   release.resolve();
   await expect(page.locator('.launch-actions')).toContainText(t.gateDetails);
   const details = page.getByRole('dialog').filter({ has: page.locator('.checks-list') });
   await expect(details).toHaveCount(0);
-  await page.getByRole('tab', { name: t.launcher }).click();
+  await page.getByRole('tab', { name: t.navLauncher }).click();
   await expect(details).toHaveCount(0);
   await page.locator('.launch-actions button').filter({ hasText: t.gateDetails }).click();
   await expect(details).toBeVisible();

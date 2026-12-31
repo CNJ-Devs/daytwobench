@@ -8,6 +8,33 @@ export { isLiveRun as active } from '../../../src/core/run-progress.js';
 export type Page = 'launcher' | 'live' | 'forge' | 'evidence';
 type Query = Record<string, string | number | null | undefined>;
 
+export const clearNavSource = { from: null };
+export const clearForgeBoard = { pr: null, issue: null, diff: null, file: null, line: null, sha: null, view: null, filter: null, task: null };
+
+export function hasRunReturnSource(params: URLSearchParams) {
+  return params.get('tab') === 'forge' && params.get('from') === 'run' && !!params.get('run');
+}
+
+function forgeSource(run: string, arm?: string) {
+  return { ...clearForgeBoard, run, arm: arm ?? null, from: 'run' };
+}
+
+export function forgeFromRunHref(runId: string, armId?: string) {
+  return queryHref('', { tab: 'forge', ...forgeSource(runId, armId) });
+}
+
+export function returnToRunHref(run: string) {
+  return queryHref('', { tab: 'live', run });
+}
+
+export function openForgeFromRun(runId: string, armId?: string) {
+  showPage('forge', forgeSource(runId, armId));
+}
+
+export function returnToSourceRun(run: string) {
+  showPage('live', { ...clearForgeBoard, run });
+}
+
 export const clearReportView = { arms: null, metrics: null, baseline: null };
 export const clearMatrix = Object.fromEntries(matrixKeys.map(key => [key, null]));
 export const clearEvidence = { ...clearMatrix, ...clearReportView, report: null, lang: null, runs: null, pick: null, evidence: null, against: null };
@@ -16,8 +43,13 @@ const currentQuery = () => location.search === '?tab=evidence' && location.hash.
   ? location.hash.slice(6) : location.search;
 
 export function href(changes: Query) {
-  const params = new URLSearchParams(currentQuery());
-  const target = changes.tab && changes.tab !== 'evidence' ? { ...clearEvidence, ...changes } : changes;
+  return queryHref(currentQuery(), changes);
+}
+
+function queryHref(search: string, changes: Query) {
+  const params = new URLSearchParams(search);
+  const withSource = changes.tab && !('from' in changes) ? { ...clearNavSource, ...changes } : changes;
+  const target = withSource.tab && withSource.tab !== 'evidence' ? { ...clearEvidence, ...withSource } : withSource;
   for (const [k, v] of Object.entries(target)) {
     if (v === undefined || v === null || v === '') params.delete(k);
     else params.set(k, String(v));
@@ -34,7 +66,7 @@ export function navigate(changes: Query, replace = false) {
 }
 
 export function showPage(page: Page, changes: Query = {}) {
-  navigate({ tab: page, ...changes });
+  navigate({ tab: page, ...clearNavSource, ...changes });
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -210,5 +242,5 @@ export function useResource<T>(url?: string, options: number | { post?: unknown;
 }
 
 export const runLink = (run: string) => ({
-  run, ...clearEvidence, arm: null, pr: null, issue: null, diff: null, file: null, line: null, sha: null, view: null, filter: null, task: null,
+  run, ...clearEvidence, ...clearNavSource, ...clearForgeBoard, arm: null,
 });
