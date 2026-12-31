@@ -130,8 +130,9 @@ export async function preflightRun(studio: BenchOrchestrator, input: RunInput, r
     return { ready: !findings.length, findings, warnings, freeBytes: disk.freeBytes, elapsedMs: Math.round(elapsed) };
   } finally { clearTimeout(timer); }
 }
-export async function requirePreflight(studio: BenchOrchestrator, input: RunInput) {
+export async function requirePreflight(studio: BenchOrchestrator, input: RunInput, signal?: AbortSignal) {
   const result = await preflightRun(studio, input);
   if (!result.ready) throw new CompatibilityError(result.findings);
+  await studio.negotiateTransport(input, signal);
   return result;
 }

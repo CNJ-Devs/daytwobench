@@ -114,6 +114,7 @@ export async function submitSuite(studio: BenchOrchestrator, input: unknown, det
   if (!plan.ready || plan.dryRun) return plan;
   const runnable = plan.matrix.filter(row => row.ready);
   if (detached) for (const row of runnable) await requirePreflight(studio, row.config);
+  else for (const row of runnable) await studio.negotiateTransport(row.config);
   const suiteId = reservation?.suiteId ?? randomUUID();
   const cohortId = plan.cohortId ?? suiteId;
   const requested = launch.concurrency.parse(runnable[0].config.concurrency);
