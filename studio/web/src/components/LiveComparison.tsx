@@ -64,11 +64,12 @@ export function LiveComparison({ run, rows, labels, activity }: {
         const key = row.id + '/' + task.taskId;
         const open = preview?.key === key;
         const tick = num(index + 1);
-        const attempt = Number.isFinite(task.attempt) ? task.attempt : 0;
+        const attempt = Number.isFinite(task.attempt) && task.attempt >= 0 ? task.attempt : 0;
         const attempts = t('taskAttempts') + ' · ' + num(attempt);
         const title = [tick, labels.get(row.id), task.taskId, task.title, statusLabel(task.status), attempts].join(' · ');
         return <Popover key={key} open={open} onOpenChange={show => {
           cancel();
+          if (show && closingPinnedKey.current === key) closingPinnedKey.current = undefined;
           if (!show && open && preview.pinned) closingPinnedKey.current = key;
           setPreview(old => show ? { key, pinned: true } : old?.key === key ? undefined : old);
         }}>
@@ -76,7 +77,11 @@ export function LiveComparison({ run, rows, labels, activity }: {
             <button type="button" className="task-cell" aria-label={title} data-status={task.status}
               onPointerEnter={event => {
                 cancel();
-                if (event.pointerType === 'mouse') setPreview(old => old?.pinned ? old : { key, pinned: false });
+                if (event.pointerType === 'mouse') setPreview(old => {
+                  if (old?.pinned) return old;
+                  if (closingPinnedKey.current === key) closingPinnedKey.current = undefined;
+                  return { key, pinned: false };
+                });
               }} onPointerLeave={event => bridge(event.currentTarget)}
               onClick={event => {
                 if (open && !preview.pinned) { event.preventDefault(); cancel(); setPreview({ key, pinned: true }); }

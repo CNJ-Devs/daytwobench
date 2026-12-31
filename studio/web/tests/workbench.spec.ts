@@ -526,7 +526,7 @@ test('Forge grid, workspace navigation and source-aware return', async ({ page }
   await page.locator('.half-capsule-return').click();
   await expect(page).toHaveURL(url('live', arm));
   await button(page, 'Back to launcher').click();
-  await expect(page.locator('.arm-table')).toBeVisible();
+  await expect(page.locator('.workflow-panel')).toBeVisible();
 });
 
 test('Forge grid keeps the run picker compact on mobile', async ({ page }) => {
