@@ -2,6 +2,7 @@ import { toolOutcome } from '../grader/task-traces.js';
 import { findStep } from '../core/run-progress.js';
 import { armTokens, tokenLimit } from '../core/run-cost.js';
 import { providerLimitReason } from '../core/backoff.js';
+import { ExecutionFaultError, isExecutionFaultError, type ExecutionFault } from '../core/execution-fault.js';
 import type { TurnRunner } from '../core/harness.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { addUsage, parseTurnUsage } from '../core/types.js';
@@ -219,14 +220,16 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
     arm.exitReason = tokens ? 'budget_exceeded' : 'task_failed';
     circuit.abort(new Error(tokens ? 'The workflow token budget was reached.' : 'The consecutive command failure limit was reached.'));
   }
+  let stageFault: ExecutionFault | undefined;
   // Observe provider failures before a blind decision can replace them with a
   // generic fallback. The transport retains its normal retries for HTTP 429.
   function providerLimit(detail: string, retrying = false, status?: number) {
-    if (!mainDelivery || circuit.signal.aborted || abortSignal?.aborted) return;
+    if (circuit.signal.aborted || abortSignal?.aborted) return;
     const reason = providerLimitReason(detail, retrying, status);
     if (!reason) return;
-    arm.pauseReason = reason;
-    circuit.abort(new Error(reason === 'quota_exhausted' ? 'Provider quota exhausted.' : 'Provider rate limit reached.'));
+    if (mainDelivery) arm.pauseReason = reason;
+    stageFault = { category: 'provider_limit', reason, ...(status !== undefined && { status }) };
+    circuit.abort(new ExecutionFaultError(stageFault, reason === 'quota_exhausted' ? 'Provider quota exhausted.' : 'Provider rate limit reached.'));
   }
   function monitor(run: TurnRunner): TurnRunner {
     return async options => {
@@ -240,7 +243,8 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
       } catch (error) {
         if (error instanceof Error) {
           const { code, status } = error as Error & { code?: string; status?: number };
-          providerLimit([error.message, code].join(' '), !options.blind, status);
+          const faultStatus = isExecutionFaultError(error) && error.fault.category === 'provider_limit' ? error.fault.status : undefined;
+          providerLimit([error.message, code].join(' '), !options.blind, status ?? faultStatus);
         }
         throw error;
       }
@@ -345,10 +349,19 @@ export async function runStage(runtime: TaskRuntime, files: TurnFiles): ReturnTy
       task.agentMs = result.elapsedMs;
       task.elapsedMs = task.provisioningMs + result.elapsedMs;
     } else task.elapsedMs = result.elapsedMs;
-    if (!result.ok && !result.cancelled && !result.timedOut) providerLimit(result.errors.join(' '));
+    if (!result.ok && !result.cancelled && !result.timedOut) {
+      providerLimit(result.errors.join(' '), false, result.fault?.category === 'provider_limit' ? result.fault.status : undefined);
+    }
     if (circuit.signal.aborted && !abortSignal?.aborted) {
-      return { ...result, usage: task.usage, routerUsage: task.routerUsage, oracleUsage: task.oracleUsage ?? result.oracleUsage,
-        ok: false, cancelled: false, errors: [circuit.signal.reason.message] };
+      const fault = stageFault ?? (isExecutionFaultError(circuit.signal.reason)
+        ? circuit.signal.reason.fault
+        : result.fault?.category === 'cancelled' ? undefined : result.fault);
+      return {
+        ...result,
+        ...(mainDelivery && { usage: task.usage, routerUsage: task.routerUsage, oracleUsage: task.oracleUsage ?? result.oracleUsage }),
+        ...(fault && { fault }),
+        ok: false, cancelled: false, errors: [circuit.signal.reason.message],
+      };
     }
     if (mainDelivery && result.exitReason) arm.exitReason ??= result.exitReason;
     return result;

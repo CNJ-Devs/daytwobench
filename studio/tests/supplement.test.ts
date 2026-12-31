@@ -4,6 +4,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as backoff from '../src/core/backoff.js';
 import { git, gitHead } from '../src/core/git.js';
 import type { TurnOptions } from '../src/core/harness.js';
 import { BenchOrchestrator } from '../src/engine/orchestrator.js';
@@ -912,4 +913,152 @@ it('preserves /tmp references during offline reverify without fabricating path.d
   } finally {
     fs.rmSync(isolatedTracks, { recursive: true, force: true });
   }
+}, 60000);
+
+it('aborts initial auto-grading rework on status-less usage limit without mutating delivery state and succeeds on clean re-grade', async () => {
+  const dir = makeTrack(root);
+  write(path.join(dir, 'grading.mjs'), `import fs from 'node:fs';
+    export function runTaskAssertions({ repoDir, taskId }) {
+      return [{ id: 'repair', taskId, passed: fs.existsSync(repoDir + '/repair.mjs'), message: 'Missing repair.' }];
+    }
+    export function runFaultInjection() { return []; }`);
+  const fake = new ScriptedCodex();
+  let online = false;
+  let reworkAttempts = 0;
+  const studio = new BenchOrchestrator(root, undefined, { transport: 'exec', turnRunner: async opts => {
+    if (!opts.outputSchemaPath && opts.prompt.includes('# Rework Task')) {
+      reworkAttempts++;
+      if (!online) {
+        return { ...result(''), ok: false, exitCode: 1,
+          errors: ['You’ve hit your usage limit. Try again at Jan 6th, 2027 9:39 AM.'] };
+      }
+      write(path.join(opts.cwd, 'repair.mjs'), 'export const fixed = true;\n');
+      return result('COMMIT_MESSAGE: fix: apply repair');
+    }
+    return fake.run(opts);
+  } });
+  const { runId } = studio.createRun({ ...runInput, reworkEnabled: true, maxReworkRounds: 2 });
+  const failed = await studio.executeRun(runId);
+  expect(reworkAttempts).toBe(1);
+  expect(failed.status).toBe('failed');
+  expect(failed.hasVerdict).toBe(false);
+  expect(failed.optionalChecks.rework).toBe('pending');
+  expect(failed.error).toMatch(/quota/i);
+  expect(failed.arms['agent-default'].status).toBe('completed');
+  expect(failed.arms['agent-default'].pauseReason).toBeUndefined();
+  expect(failed.arms['agent-default'].exitReason).toBeUndefined();
+  expect(fs.existsSync(path.join(studio.store.runDir(runId), 'verdict/results.json'))).toBe(false);
+
+  online = true;
+  const report = await studio.grade(runId);
+  expect(report.arms['agent-default'].rework).toMatchObject({
+    roundsExecuted: 1, tasksFixed: 1, rounds: [{ taskId: 'task-01', round: 1, passed: true }],
+  });
+  expect(studio.store.loadState(runId)).toMatchObject({
+    status: 'completed', hasVerdict: true, optionalChecks: { rework: 'completed', handoffQa: 'skipped' },
+  });
+}, 60000);
+
+it('aborts rework on exhausted HTTP 503 during auto-grading and preserves prior verdict on supplemental --run-rework', async () => {
+  const wrap = backoff.withBackoffPolicy;
+  vi.spyOn(backoff, 'withBackoffPolicy').mockImplementation((policy, work) => wrap({ ...policy, wait: async () => {} }, work));
+  makeTrack(root, 1, true);
+  const fake = new ScriptedCodex();
+  let reworkAttempts = 0;
+  const studio = new BenchOrchestrator(root, undefined, { transport: 'exec', turnRunner: async opts => {
+    if (!opts.outputSchemaPath && opts.prompt.includes('# Rework Task')) {
+      reworkAttempts++;
+      return { ...result(''), ok: false, status: 503, errors: ['HTTP 503'] };
+    }
+    return fake.run(opts);
+  } });
+
+  const autoRun = await studio.executeRun(studio.createRun({ ...runInput, reworkEnabled: true, maxReworkRounds: 2 }).runId);
+  expect(reworkAttempts).toBe(4);
+  expect(autoRun.status).toBe('failed');
+  expect(autoRun.hasVerdict).toBe(false);
+  expect(autoRun.optionalChecks.rework).toBe('pending');
+  expect(autoRun.error).toContain('HTTP 503. Model transport retries exhausted.');
+
+  reworkAttempts = 0;
+  const suppRun = await studio.executeRun(studio.createRun({ ...runInput, reworkEnabled: false }).runId);
+  expect(suppRun.status).toBe('completed');
+  expect(suppRun.hasVerdict).toBe(true);
+  const verdictPath = path.join(studio.store.runDir(suppRun.runId), 'verdict/results.json');
+  const beforeBytes = fs.readFileSync(verdictPath);
+  await expect(studio.grade(suppRun.runId, { runRework: true, maxReworkRounds: 1 })).rejects.toMatchObject({
+    name: 'ExecutionFaultError',
+    fault: { category: 'infrastructure', reason: 'transport', status: 503 },
+    message: 'HTTP 503. Model transport retries exhausted.',
+  });
+  expect(reworkAttempts).toBe(4);
+  expect(fs.readFileSync(verdictPath)).toEqual(beforeBytes);
+  expect(studio.store.loadState(suppRun.runId)).toMatchObject({
+    status: 'completed', hasVerdict: true, optionalChecks: { rework: 'skipped', handoffQa: 'skipped' },
+  });
+}, 60000);
+
+it.each(['503', 'quota_exhausted'] as const)(
+  'aborts rework when product owner hits %s under autoApproveEscalations instead of auto-approving',
+  async mode => {
+    const wrap = backoff.withBackoffPolicy;
+    vi.spyOn(backoff, 'withBackoffPolicy').mockImplementation((policy, work) => wrap({ ...policy, wait: async () => {} }, work));
+    makeTrack(root, 1, true);
+    const fake = new ScriptedCodex('rework-wait');
+    const studio = new BenchOrchestrator(root, undefined, { transport: 'exec', turnRunner: async opts => {
+      if (opts.blind && opts.prompt.startsWith('You are the product owner')) {
+        return mode === '503'
+          ? { ...result(''), ok: false, status: 503, errors: ['HTTP 503'] }
+          : { ...result(''), ok: false, exitCode: 1, errors: ['You’ve hit your usage limit. Try again at Jan 6th, 2027 9:39 AM.'] };
+      }
+      return fake.run(opts);
+    } });
+    const state = await studio.executeRun(studio.createRun({
+      ...runInput, reworkEnabled: true, maxReworkRounds: 1, oracleEnabled: true, autoApproveEscalations: true,
+    }).runId);
+    expect(state.status).toBe('failed');
+    expect(state.hasVerdict).toBe(false);
+    expect(state.optionalChecks.rework).toBe('pending');
+    expect(state.arms['agent-default'].pauseReason).toBeUndefined();
+    expect(fs.existsSync(path.join(studio.store.runDir(state.runId), 'verdict/results.json'))).toBe(false);
+    const exchanges = studio.store.readOracleExchanges(state, 'agent-default');
+    expect(exchanges.filter(e => e.decisionClass === 'auto_approved')).toEqual([]);
+  },
+  60000,
+);
+
+it('records genuine agent rework failures (failing assertions and outer turn cap) and publishes verdict cleanly', async () => {
+  makeTrack(root, 1, true);
+  const fake = new ScriptedCodex();
+  let capMode = false;
+  const studio = new BenchOrchestrator(root, undefined, { transport: 'exec', turnRunner: async opts => {
+    if (!opts.outputSchemaPath && opts.prompt.includes('# Rework Task') && capMode) {
+      return result('Reviewing the diff.');
+    }
+    return fake.run(opts);
+  } });
+
+  const assertionRun = await studio.executeRun(studio.createRun({
+    ...runInput, reworkEnabled: true, maxReworkRounds: 1,
+  }).runId);
+  expect(assertionRun.status).toBe('completed');
+  expect(assertionRun.hasVerdict).toBe(true);
+  expect(assertionRun.optionalChecks.rework).toBe('completed');
+  const assertionReport = JSON.parse(fs.readFileSync(path.join(studio.store.runDir(assertionRun.runId), 'verdict/results.json'), 'utf8'));
+  expect(assertionReport.arms['agent-default'].rework).toMatchObject({
+    roundsExecuted: 1, tasksFixed: 0, rounds: [{ taskId: 'task-01', round: 1, passed: false, failedAssertions: ['ledger'] }],
+  });
+
+  capMode = true;
+  const capRun = await studio.executeRun(studio.createRun({
+    ...runInput, reworkEnabled: true, maxReworkRounds: 1, maxOuterTurns: 1, onCap: 'stop',
+  }).runId);
+  expect(capRun.status).toBe('completed');
+  expect(capRun.hasVerdict).toBe(true);
+  expect(capRun.optionalChecks.rework).toBe('completed');
+  const capReport = JSON.parse(fs.readFileSync(path.join(studio.store.runDir(capRun.runId), 'verdict/results.json'), 'utf8'));
+  expect(capReport.arms['agent-default'].rework).toMatchObject({
+    roundsExecuted: 1, tasksFixed: 0,
+    rounds: [{ taskId: 'task-01', round: 1, passed: false, error: 'The outer turn limit was reached.' }],
+  });
 }, 60000);

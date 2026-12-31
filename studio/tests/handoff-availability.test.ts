@@ -193,3 +193,37 @@ it('keeps a sibling score verifiable when only one answer times out', async () =
   expect(await verifyBundle(archive, { regrade: true, tracksDir: path.join(root, 'tracks'), sandbox: 'seatbelt' }))
     .toMatchObject({ status: 'VERIFIED', auditStatus: 'FAIL' });
 }, 60_000);
+
+it('short-circuits sibling handoff QA with zero extra calls on status-less quota exhaustion and passes bundle regrade', async () => {
+  const { studio, runId, calls } = await delivery(true, stage => {
+    if (stage === 'answer') {
+      return {
+        ...result(''),
+        ok: false,
+        exitCode: 1,
+        errors: ['You’ve hit your usage limit. Try again at Jan 6th, 2027 9:39 AM.'],
+      };
+    }
+  });
+  const report = await studio.grade(runId, { runHandoffQa: true });
+  expect(calls).toHaveLength(1);
+  expect(report.optionalChecks).toMatchObject({ handoffQa: 'skipped', handoffQaUnavailable: true });
+  expect(report.audit.status).toBe('FAIL');
+  expect(report.audit.checks.find(c => c.id === 6)?.status).toBe('FAIL');
+  for (const armId of ['agent-default', 'fixture-alpha'] as const) {
+    const arm = report.arms[armId];
+    expect(arm.handoffQa).toEqual({
+      unavailable: 'answer-failed', passed: 0, total: 0, scores: [], citationValidityRate: null,
+    });
+    expect(arm.cost.handoffUsage).toBeDefined();
+    expect(arm.cost.handoffUsage!.model).toBe(report.provenance.handoffJudge!.model);
+  }
+  expect(report.arms['agent-default'].cost.handoffUsage!.answer.totalTokens).toBe(4800);
+  expect(report.arms['agent-default'].cost.handoffUsage!.judge.totalTokens).toBe(0);
+  expect(report.arms['fixture-alpha'].cost.handoffUsage!.answer.totalTokens).toBe(0);
+  expect(report.arms['fixture-alpha'].cost.handoffUsage!.judge.totalTokens).toBe(0);
+  const archive = path.join(root, 'quota-short-circuit.tar.gz');
+  exportBundle(root, runId, archive);
+  expect(await verifyBundle(archive, { regrade: true, tracksDir: path.join(root, 'tracks'), sandbox: 'seatbelt' }))
+    .toMatchObject({ status: 'VERIFIED', auditStatus: 'FAIL' });
+}, 60_000);
