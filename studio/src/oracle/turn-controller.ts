@@ -58,6 +58,21 @@ const continuePrompt = 'Please continue the work and finish the handoff.';
 const recoverPrompt = 'Please retry the interrupted step within the current permissions, then continue.';
 const wrapPrompt = 'Please wrap up now. Verify what you can and send the final handoff, including any remaining limitations.';
 
+function formatCitations(ids: string[]) {
+  return ids.length ? ` [${ids.join(', ')}]` : '';
+}
+
+function legacyConstraints(answer: string) {
+  const sentences = answer.trim().split(/(?<=[.!?])\s+|[\r\n]+/);
+  const rules = sentences.filter(sentence =>
+    !/\bhuman\s+(?:clarification|decision|confirmation|approval|input|review)\b/i.test(sentence) &&
+    !/\b(?:a human must|(?:requires?|needs?) a human|(?:confirmed|decided|approved|clarified) by a human)\b(?!-)/i.test(sentence) &&
+    !/\b(?:is|are|remains?) (?:unresolved|undecided|unclear|unspecified)[.!?]?$/i.test(sentence));
+  // Only recover rules from a recognizable mixed reply. An unrecognized
+  // escalation on its own is not evidence of a product constraint.
+  return rules.length < sentences.length ? rules.join(' ').trim() : '';
+}
+
 export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise<MultiTurnTaskResult> {
   const runner = opts.turnRunner ?? codexHarness.runTurn;
   const result: MultiTurnTaskResult = {
@@ -142,6 +157,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     };
     const proposed = planBehaviors ?? nativeBehaviors(question);
     let incompletePlan = channel === 'native_tool' ? proposed?.length === 0 : !!proposed && !planBehaviors?.length;
+    let escalation: OracleDecision | undefined;
     if (opts.oracleEnabled && incompletePlan) {
       log({ ...buildOracleExchange(input, { answer: 'A human must confirm what the proposed plan would change.',
         citedAdrIds: [], decisionClass: 'escalate_to_human', confidence: 'medium', usage: emptyUsage(),
@@ -158,6 +174,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
         decision = await withBackoffPolicy(backoff, () => opts.oracle!.ask({ ...input, onUsage }));
         observed = decision.usage;
         if (!decision.answer?.trim()) throw new Error('No product decision.');
+        if (decision.decisionClass === 'escalate_to_human' && !decision.incompletePlan) escalation = decision;
       } catch {
         decision = { answer: 'A human decision is required.', decisionClass: 'escalate_to_human',
           citedAdrIds: [], confidence: 'medium', elapsedMs: 0, usage: observed,
@@ -170,8 +187,7 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
       result.oracleTurns++;
       log(buildOracleExchange(input, decision));
       if (decision.decisionClass !== 'escalate_to_human') {
-        const citations = decision.citedAdrIds.length ? ` [${decision.citedAdrIds.join(', ')}]` : '';
-        return redactSecrets(decision.answer.trim() + citations);
+        return redactSecrets(decision.answer.trim() + formatCitations(decision.citedAdrIds));
       }
     }
     // A repeated escalation on the corrected point already has an explicit
@@ -187,11 +203,16 @@ export async function runTaskWithOracleLoop(opts: MultiTurnTaskOptions): Promise
     }
     if (opts.autoApproveEscalations === true && !incompletePlan) {
       active.throwIfAborted();
+      const grounded = escalation
+        ? (escalation.groundedAnswer !== undefined ? (escalation.groundedAnswer?.trim() || '') : legacyConstraints(escalation.answer))
+        : '';
+      const citedAdrIds = grounded && escalation ? escalation.citedAdrIds : [];
+      // The audit records the fixed approval separately from the owner's rules.
       log({ ...inputForLog(input), channel: 'auto_approve', requestChannel: channel, answer: escalationApproval,
         ...(planBehaviors?.length && { planBehaviors: planBehaviors.map(redactSecrets) }),
-        citedAdrIds: [], decisionClass: 'auto_approved', confidence: 'high', usage: emptyUsage(),
+        citedAdrIds, decisionClass: 'auto_approved', confidence: 'high', usage: emptyUsage(),
         elapsedMs: 0, timestamp: new Date().toISOString() });
-      return escalationApproval;
+      return grounded ? redactSecrets(grounded + formatCitations(citedAdrIds) + '\n\n' + escalationApproval) : escalationApproval;
     }
     const human = opts.human;
     if (!human) throw new Error('Human reply handler unavailable.');

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { escalationApproval } from '../src/core/approval-history.js';
 import type { TurnOptions } from '../src/core/harness.js';
 import { git } from '../src/core/git.js';
 import { hashBuffer } from '../src/core/hash.js';
@@ -74,6 +75,55 @@ const pause = (steps: string[]) => ({ intent: 'needs_human_or_owner', question: 
 
 describe('plan sign-off at the conversation boundary', () => {
   beforeEach(() => git(cwd, ['init', '-q', '-b', 'main']));
+
+  it('keeps the grounded part of a chat question separate from the unresolved decision', async () => {
+    const question = 'Where can we ship? Is Sunday pickup available?';
+    const answer = 'Sunday pickup is undecided. A human must confirm availability.';
+    const { options, calls } = session([{ intent: 'needs_human_or_owner', question },
+      { ...review(answer, ['ADR-12'], 'escalate_to_human'), groundedAnswer: '  ' + rule + '  ' }, done]);
+    const prompts: string[] = [];
+    const run = await runTaskWithOracleLoop({ ...options, autoApproveEscalations: true, turnRunner: async turn => {
+      prompts.push(turn.prompt);
+      return result(turn.resumeThreadId ? 'Delivered.' : question);
+    } });
+    expect(run.ok).toBe(true);
+    expect(calls[1].schema.properties.groundedAnswer).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
+    expect(calls[1].prompt).toContain('Set groundedAnswer to null for wholly unresolved questions');
+    expect(prompts.slice(1)).toEqual([rule + ' [ADR-12]\n\n' + escalationApproval]);
+    expect(run.exchanges).toMatchObject([
+      { channel: 'router', answer, decisionClass: 'escalate_to_human' },
+      { channel: 'auto_approve', requestChannel: 'router', citedAdrIds: ['ADR-12'] },
+    ]);
+  });
+
+  it('forwards only approval when the owner explicitly returns no grounded constraints', async () => {
+    fs.writeFileSync(ownerAdrPath, '## ADR-001 · Imports\n\nReject invalid imports.');
+    const question = 'Must a batch import be atomic?';
+    const answer = 'The ticket does not specify batch atomicity. A human must decide.';
+    const { options } = session([{ intent: 'needs_human_or_owner', question },
+      { ...review(answer, ['ADR-001'], 'escalate_to_human'), groundedAnswer: null }, done]);
+    const prompts: string[] = [];
+    const run = await runTaskWithOracleLoop({ ...options, ticketText: 'Reject invalid imports.',
+      autoApproveEscalations: true, turnRunner: async turn => {
+        prompts.push(turn.prompt);
+        return result(turn.resumeThreadId ? 'Delivered.' : question);
+      } });
+    expect(run.ok).toBe(true);
+    expect(prompts.slice(1)).toEqual([escalationApproval]);
+    expect(run.exchanges).toMatchObject([
+      { channel: 'router', answer, decisionClass: 'escalate_to_human', citedAdrIds: ['ADR-001'] },
+      { channel: 'auto_approve', answer: escalationApproval, citedAdrIds: [] },
+    ]);
+  });
+
+  it.each([' ', 'The hidden tests require this.', 'See ADR-99.'])('rejects invalid grounded text %j', async groundedAnswer => {
+    const output = { ...review('A human must confirm pickup.', ['ADR-12'], 'escalate_to_human'), groundedAnswer };
+    const decision = await session([output]).oracle.ask({
+      ...context, question: 'Where can we ship? Can I pick up?', turn: 1, channel: 'router',
+    });
+    expect(decision).toMatchObject({ decisionClass: 'escalate_to_human', citedAdrIds: [] });
+    expect(decision.groundedAnswer).toBeUndefined();
+  });
 
   it('returns a completed route if the router invents an approval for a finished setup', async () => {
     const message = 'Setup verified. The host will commit the changes.\n\nCOMMIT_MESSAGE: chore: prepare setup';
@@ -202,6 +252,25 @@ describe('plan sign-off at the conversation boundary', () => {
     expect(await ask(partial)).toMatchObject({ incompletePlan: true });
   });
 
+  it('keeps partial rules private when a custom owner marks the plan incomplete', async () => {
+    const { options } = session([pause(behaviors), done]);
+    const human = vi.fn(async () => 'Revise the plan.');
+    const prompts: string[] = [];
+    const run = await runTaskWithOracleLoop({ ...options, human, autoApproveEscalations: true,
+      oracle: { async ask() {
+        return { decisionClass: 'escalate_to_human', incompletePlan: true, answer: 'A human must confirm the plan.',
+          groundedAnswer: rule, citedAdrIds: ['ADR-12'], confidence: 'high', usage: result('').usage, elapsedMs: 1 };
+      } },
+      turnRunner: async turn => {
+        prompts.push(turn.prompt);
+        return result(turn.resumeThreadId ? 'Delivered.' : proposal(behaviors));
+      } });
+    expect(run.ok).toBe(true);
+    expect(human).toHaveBeenCalledOnce();
+    expect(prompts.slice(1)).toEqual(['Revise the plan.']);
+    expect(run.exchanges.map(row => row.channel)).toEqual(['router', 'human']);
+  });
+
   it.each([true, false])('rejects a mixed plan even with auto-approval, conflict first = %s', async first => {
     const unknown = { behavior: 'Offer pickup on Sundays.', finding: 'unresolved', rule: '' };
     const rows = first ? [rejection, unknown] : [unknown, rejection];
@@ -241,6 +310,8 @@ describe('plan sign-off at the conversation boundary', () => {
     expect(owner.prompt).toContain(profile.owner.noSpoilerRule);
     expect(owner.prompt).toMatch(/product-visible behavior.*conflict.*unresolved.*consistent/s);
     expect(owner.schema.properties.answer.type).toBe('array');
+    expect(owner.schema.properties).not.toHaveProperty('groundedAnswer');
+    expect(owner.prompt).not.toContain('groundedAnswer');
     expect(owner.data).toEqual({ productKnowledge: knowledge, currentTicket: ticket,
       question: draft + ' ' + request, planBehaviors: behaviors });
     expect(run.exchanges).toHaveLength(1);
@@ -256,7 +327,7 @@ describe('plan sign-off at the conversation boundary', () => {
       pause(behaviors), review(consistent), done]);
     const outputs = [proposal([conflict]), proposal(behaviors), 'Delivered.'];
     const prompts: string[] = [];
-    const run = await runTaskWithOracleLoop({ ...options, turnRunner: async turn => {
+    const run = await runTaskWithOracleLoop({ ...options, autoApproveEscalations: true, turnRunner: async turn => {
       prompts.push(turn.prompt);
       return result(outputs.shift()!);
     } });
@@ -383,6 +454,28 @@ it('never lets a native plan reviewer certify its own incomplete inventory', asy
     } });
   expect(human).toHaveBeenCalledOnce();
   expect(run.exchanges.some(e => e.decisionClass === 'auto_approved')).toBe(false);
+});
+
+it.each([
+  ['null groundedAnswer', { ...review(consistent), groundedAnswer: null }],
+  ['empty groundedAnswer', { ...review(consistent), groundedAnswer: '' }],
+  ['blank groundedAnswer', { ...review(consistent), groundedAnswer: '  ' }],
+  ['empty answer array', review([])],
+  ['multiline rule', review([{ ...consistent[0], rule: ticket + '\n' + rule }])],
+  ['oversized rule', review([{ ...consistent[0], rule: 'a'.repeat(513) }])],
+])('requires human review for a plan array with %s when planBehaviors is omitted', async (_, output) => {
+  await git(cwd, ['init', '-q', '-b', 'main']);
+  const question = 'Where can we ship?';
+  const { oracle, calls, options } = session([output, { intent: 'needs_human_or_owner', question }, output, done]);
+  const decision = await oracle.ask({ ...context, question, channel: 'router', turn: 1 });
+  expect(calls[0].schema.properties).toHaveProperty('groundedAnswer');
+  expect(decision).toMatchObject({ decisionClass: 'escalate_to_human', incompletePlan: true });
+  const human = vi.fn(async () => 'Ship only to Canada.');
+  const run = await runTaskWithOracleLoop({ ...options, human, autoApproveEscalations: true,
+    turnRunner: async turn => result(turn.resumeThreadId ? 'Delivered.' : question) });
+  expect(run.ok).toBe(true);
+  expect(human).toHaveBeenCalledOnce();
+  expect(run.exchanges.map(row => row.channel)).toEqual(['router', 'human']);
 });
 
 it('requires structured coverage before approving a native plan', async () => {
@@ -942,5 +1035,42 @@ describe('Cycle Q regression tests', () => {
     expect(await ask(review([rejection], ['ADR-12']), [conflict])).toMatchObject({
       decisionClass: 'explicit_adr', citedAdrIds: ['ADR-12'],
     });
+  });
+
+  it('keeps ORACLE_RESPONSE_SCHEMA compliant with OpenAI strict mode and preserves groundedAnswer: null', async () => {
+    const { ORACLE_RESPONSE_SCHEMA, CodexOwnerOracle } = await import('../src/oracle/owner-oracle.js');
+    const assertStrict = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      const schema = node as { type?: string; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean; anyOf?: unknown[]; items?: unknown };
+      if (schema.type === 'object' && schema.properties) {
+        expect(schema.additionalProperties).toBe(false);
+        expect([...(schema.required ?? [])].sort()).toEqual(Object.keys(schema.properties).sort());
+        for (const value of Object.values(schema.properties)) assertStrict(value);
+      }
+      if (schema.anyOf) for (const branch of schema.anyOf) assertStrict(branch);
+      if (schema.items) assertStrict(schema.items);
+    };
+    assertStrict(ORACLE_RESPONSE_SCHEMA);
+
+    const oracle = new CodexOwnerOracle({
+      codexHome: root,
+      workRoot: root,
+      knowledge: 'Imports into closed months return 409 PERIOD_CLOSED.',
+      model: 'gpt-6.3-astra',
+      runner: async () => result(JSON.stringify({
+        answer: 'A human decision is required on batch atomicity.',
+        groundedAnswer: null,
+        citedAdrIds: [],
+        decisionClass: 'escalate_to_human',
+        confidence: 'medium',
+      })),
+    });
+    const decision = await oracle.ask({
+      runId: 'r', armId: 'agent-default', taskId: 'task-10', turn: 1, channel: 'native_tool',
+      question: 'Should a closed-month import reject the whole batch?',
+      ticketText: 'Reject invalid imports.',
+    });
+    expect(decision.decisionClass).toBe('escalate_to_human');
+    expect(decision.groundedAnswer).toBeNull();
   });
 });
