@@ -223,6 +223,83 @@ test('a short report language code resolves identically in the preview, share li
   expect((await getViewFile(page, t.markdown)).data.toString()).toContain(metric);
 });
 
+test('filters candidate cards independently of the selected report and keeps tablet controls on one row', async ({ page }) => {
+  await page.route(base + '/api/runs', async route => {
+    const json = await (await route.fetch()).json();
+    const second = json.runs.find((r: { runId: string }) => r.runId === ids[1]);
+    second.trackId = 'other-track';
+    second.config.model = 'other-model';
+    await route.fulfill({ json });
+  });
+  await page.goto(base + '/?tab=evidence&evidence=boardTitle&runs=' + ids.slice(0, 2).join(','));
+  const bar = page.locator('.report-filter'), cards = page.locator('.cards.scroller'), meta = page.locator('.selection-meta');
+  const boxes = cards.getByRole('checkbox');
+  await expect(boxes).toHaveCount(2);
+  await expect(page.locator('.setup-banner')).toContainText(t.runs + ' · 2');
+  const url = page.url();
+  for (const width of [768, 540, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    const [filter, rail, summary] = await Promise.all([bar, cards, meta].map(el => el.boundingBox()));
+    expect(filter!.y + filter!.height).toBeLessThanOrEqual(rail!.y);
+    expect(rail!.y + rail!.height).toBeLessThanOrEqual(summary!.y);
+    const left = await meta.locator('.selection-count').boundingBox(), right = await meta.locator('.aggregation').boundingBox();
+    if (width >= 540) {
+      expect(Math.abs(left!.y + left!.height / 2 - right!.y - right!.height / 2)).toBeLessThan(2);
+      expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x);
+    } else expect(right!.y).toBeGreaterThanOrEqual(left!.y + left!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await expect(button(page, t.reportPrevious)).toBeDisabled();
+  await button(page, t.reportNext).click();
+  await expect(button(page, t.reportNext)).toBeDisabled();
+  await expect(button(page, t.reportPrevious)).toBeEnabled();
+  for (const [label, option] of [[t.track, 'other-track'], [t.model, 'other-model']]) {
+    await bar.getByRole('combobox', { name: label }).click();
+    await page.getByRole('option', { name: new RegExp(option) }).click();
+    await expect(boxes).toHaveCount(1);
+    await expect(meta.locator('.count')).toHaveText('2');
+  }
+  await bar.getByRole('searchbox').fill('no-such-run');
+  await expect(boxes).toHaveCount(0);
+  await expect(meta.locator('.count')).toHaveText('2');
+  await expect(page.locator('.setup-banner')).toContainText(t.runs + ' · 2');
+  expect(page.url()).toBe(url);
+  await bar.getByRole('searchbox').fill('fixture-alpha');
+  await expect(boxes).toHaveCount(1);
+  await button(page, t.boardSelectAll).click();
+  await expect(meta.locator('.count')).toHaveText('1');
+  await button(page, t.reportAggregation).click();
+  await expect(page.getByRole('dialog')).toContainText(t.viewMethod);
+});
+
+test('separates coincident chart labels and keeps them inside each plot', async ({ page }) => {
+  await page.route(base + '/api/runs/' + ids[0] + '/verdict', async route => {
+    const json = await (await route.fetch()).json();
+    for (const id of Object.keys(json.arms)) {
+      const arm = json.arms[id];
+      arm.delivery.firstTryPassed = arm.delivery.totalTasks;
+      arm.horizonSurvived = arm.delivery.totalTasks;
+      Object.assign(arm.cost.benchmarkUsage, { uncachedInputTokens: 100, outputTokens: 10 });
+    }
+    await route.fulfill({ json });
+  });
+  await page.goto(base + '/?tab=evidence&run=' + ids[0]);
+  const plots = page.locator('.plot-panel svg[role=img]');
+  await expect(plots.locator('.plot-endpoint')).toHaveCount(3);
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect.poll(() => plots.evaluateAll(svgs => svgs.every(svg => {
+      const bounds = svg.getBoundingClientRect();
+      const labels = [...svg.querySelectorAll('text')].map(el => el.getBoundingClientRect());
+      return labels.every((a, i) => a.left >= bounds.left && a.right <= bounds.right &&
+        a.top >= bounds.top && a.bottom <= bounds.bottom && labels.slice(i + 1).every(b =>
+          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+    }))).toBe(true);
+    expect(await page.locator('.bar-row').evaluateAll(rows => rows.length > 0 &&
+      rows.every(row => row.scrollWidth <= row.clientWidth))).toBe(true);
+  }
+});
+
 test('compares two runs, filters the leaderboard and downloads standalone reports without horizontal overflow', async ({ page }) => {
   await page.goto(base + '/?tab=evidence&evidence=compareRuns');
   await expect(page.locator('.run-delta tbody tr')).toHaveCount(2);
@@ -957,7 +1034,7 @@ test('P2 D9 blocks only the 257th run and allows replacing a selected run', asyn
   });
   await page.route(base + '/api/aggregate', route => route.fulfill({ status: 400, json: { error: 'Fixture' } }));
   await page.goto(base + '/?tab=evidence&evidence=boardTitle&runs=' + runs.slice(0, 256).join(','));
-  const boxes = page.locator('.select-run').getByRole('checkbox');
+  const boxes = page.locator('.cards').getByRole('checkbox');
   await expect(boxes).toHaveCount(257);
   await expect(boxes.last()).toBeDisabled();
   await boxes.first().click();
@@ -1886,7 +1963,7 @@ test('resets a vanished comparison default from the current choices', async ({ p
   await refreshCatalog(page);
   await button(page, t.viewReset).click();
   await expect(button(page, t.viewReset)).toHaveCount(0);
-  await expect(page.locator('.run-list [role=checkbox][aria-checked=true]')).toHaveCount(1);
+  await expect(page.locator('.cards [role=checkbox][aria-checked=true]')).toHaveCount(1);
 });
 
 test('marks rework on the decision card and the activity row', async ({ page }) => {
