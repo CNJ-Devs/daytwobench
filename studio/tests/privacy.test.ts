@@ -289,6 +289,10 @@ describe('Codex JSONL output', () => {
       expect(args).not.toContain('--dangerously-bypass-hook-trust');
       expect(args).toContain('features.hooks=false');
       expect(args).toContain('features.skip_host_skill_discovery=true');
+      const disableIdx = args.indexOf('--disable');
+      expect(disableIdx).toBeGreaterThanOrEqual(0);
+      expect(args.slice(disableIdx, disableIdx + 2)).toEqual(['--disable', 'defer_async_user_messaging']);
+      expect(args).not.toContain('features.defer_async_user_messaging=false');
       expect(args).toContain(schema);
       expect(args).not.toContain('-o');
       expect(args).not.toContain('-C');
@@ -387,6 +391,10 @@ describe('Codex JSONL output', () => {
       expect(args).toContain('--add-dir');
       expect(args).toContain('--skip-git-repo-check');
       expect(args).toContain('--ephemeral');
+      const disableIdx = args.indexOf('--disable');
+      expect(disableIdx).toBeGreaterThanOrEqual(0);
+      expect(args.slice(disableIdx, disableIdx + 2)).toEqual(['--disable', 'defer_async_user_messaging']);
+      expect(args).not.toContain('features.defer_async_user_messaging=false');
       expect(args).not.toContain('-o');
       onStdoutLine?.('{"type":"turn.completed"}');
       return success;

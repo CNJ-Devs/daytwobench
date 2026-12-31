@@ -70,7 +70,12 @@ function buildCodexArgs(opts: TurnOptions): string[] {
   const args = opts.resumeThreadId ? ['exec', 'resume', opts.resumeThreadId] : ['exec'];
   args.push(...providerSettings(opts), '-m', opts.model);
   if (opts.reasoningEffort) args.push('-c', `model_reasoning_effort=${opts.reasoningEffort}`);
-  args.push('-c', 'features.skip_host_skill_discovery=true', '-c', 'features.hooks=false', '-c', 'approval_policy="never"');
+  args.push(
+    '-c', 'features.skip_host_skill_discovery=true',
+    '-c', 'features.hooks=false',
+    '-c', 'approval_policy="never"',
+    '--disable', 'defer_async_user_messaging',
+  );
   if (opts.blind) {
     for (const feature of ['shell_tool', 'unified_exec', 'plugins', 'apps', 'multi_agent', 'browser_use', 'computer_use', 'image_generation', 'code_mode']) {
       args.push('-c', `features.${feature}=false`);
