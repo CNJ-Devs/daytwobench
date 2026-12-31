@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
-import { retryTurn } from '../core/backoff.js';
+import { providerLimitReason, retryTurn } from '../core/backoff.js';
+import { isExecutionFaultError } from '../core/execution-fault.js';
 import { codexHarness, type TurnOptions, type TurnResult, type TurnRunner } from '../core/harness.js';
 import { execFileSync } from 'node:child_process';
 import { checkoutPrefix } from '../engine/checkpoint.js';
@@ -157,6 +158,7 @@ export async function runBlindHandoffQa(opts: {
   const requests = { model: opts.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
   let failure: string | undefined;
   let unavailable: z.infer<typeof HandoffResultSchema>['unavailable'];
+  let quotaExhausted: 'answer-failed' | 'judge-failed' | undefined;
   const ids = new Set(opts.qaItems.map(item => item.id));
   async function ask<T extends typeof answer | typeof score>(row: T, prompt: string) {
     const judge = row === score;
@@ -198,11 +200,20 @@ export async function runBlindHandoffQa(opts: {
     } catch (error) {
       opts.abortSignal?.throwIfAborted();
       if (error instanceof Error && error.name === 'AbortError') throw error;
+      if (isExecutionFaultError(error) && error.fault.category === 'provider_limit' && error.fault.reason === 'quota_exhausted') {
+        quotaExhausted = judge ? 'judge-failed' : 'answer-failed';
+      }
       return failed(error instanceof Error && error.name === 'TimeoutError');
     }
     charge(res.usage);
     opts.abortSignal?.throwIfAborted();
-    if (!res.ok || res.timedOut || res.cancelled || res.protocolError) return failed(res.timedOut);
+    if (!res.ok || res.timedOut || res.cancelled || res.protocolError) {
+      if (!res.timedOut && !res.cancelled && !res.protocolError &&
+          providerLimitReason(res.errors.join(' '), false, res.status) === 'quota_exhausted') {
+        quotaExhausted = judge ? 'judge-failed' : 'answer-failed';
+      }
+      return failed(res.timedOut);
+    }
     // Neither parser exceptions nor untrusted model output belong in diagnostics.
     let value: unknown;
     try { value = JSON.parse(res.finalMessage); }
@@ -285,6 +296,7 @@ ${qList}`;
   fs.rmSync(cloneDir, { recursive: true, force: true });
   return {
     unavailable,
+    ...(quotaExhausted && { quotaExhausted }),
     passed: scores.filter((s) => s.passed).length,
     total: scores.length,
     citationValidityRate: totalCitations > 0 ? validCitationCount / totalCitations : null,

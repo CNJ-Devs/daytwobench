@@ -2,6 +2,7 @@ import { appliedEffort } from '../core/provenance-model.js';
 import { captureCorrections } from '../engine/branch-decision.js';
 import { withRunOwner } from '../engine/detached.js';
 import { DEFAULT_ARM_ID, launchDefaults } from '../core/launch-contract.js';
+import { ExecutionFaultError, isBlockingInfraFault } from '../core/execution-fault.js';
 import { CatalogError } from '../core/packs.js';
 import { DiagnosticError } from '../core/diagnostics.js';
 import { activeArmMs, estimateCharges } from '../core/run-cost.js';
@@ -588,6 +589,7 @@ async function evaluate(opts: GradeOptions, state: RunState,
     checksPerformed.rework = 'skipped';
   }
 
+  let qaQuotaExhausted: 'answer-failed' | 'judge-failed' | undefined;
   for (const { armState, unstarted, compromised, progress, taskResults, trace, lastCommit } of deliveries) {
     opts.abortSignal?.throwIfAborted();
     const { armId } = armState;
@@ -604,6 +606,12 @@ async function evaluate(opts: GradeOptions, state: RunState,
         const tRes = taskResults[task.id];
         const rec = armState.tasks[index];
         if (tRes.passed || !rec.postCommit) continue;
+        if (qaQuotaExhausted) {
+          throw new ExecutionFaultError(
+            { category: 'provider_limit', reason: 'quota_exhausted' },
+            'Provider quota exhausted.',
+          );
+        }
 
         const point = verifiedPrefix(armState, index + 1);
         let currentCommit = point.postCommit;
@@ -643,6 +651,12 @@ async function evaluate(opts: GradeOptions, state: RunState,
               lastMessagePath: path.join(verdictDir, 'rework', `${name}.md`),
             });
             opts.abortSignal?.throwIfAborted();
+            if (!turnRes.ok && !opts.abortSignal?.aborted && isBlockingInfraFault(turnRes.fault)) {
+              throw new ExecutionFaultError(
+                turnRes.fault,
+                turnRes.errors[0] || 'Rework aborted due to provider or infrastructure failure.',
+              );
+            }
             const afterCommit = turnRes.ok
               ? commitAllChanges(rwDir, extractCommitMessage(turnRes.finalMessage, `fix(${armId}): rework ${task.id} round ${round}`), false)
               : gitHead(rwDir);
@@ -764,36 +778,43 @@ async function evaluate(opts: GradeOptions, state: RunState,
       throw new Error('Saved Collaborative Comprehension citations differ from the verified delivery.');
     }
     if (runQa && !compromised() && headCommit && qaItems.length > 0) {
-      progress('handoff-qa');
-      const model = runModel(runDir, state, state.config.model);
-      const effort = defaultJudgeEffort(model);
-      // Bridges and external harnesses read the pinned parameters directly.
-      const answerState = model.paramsSchema.properties.reasoningEffort && effort ? {
-        ...state, config: { ...state.config, reasoningEffort: effort,
-          modelParams: { ...state.config.modelParams, reasoningEffort: effort } },
-      } : state;
-      const qaOut = await runBlindHandoffQa({
-        abortSignal: opts.abortSignal,
-        codexHome: state.codexHomeDir, judgeHome,
-        model: state.config.model, agentReasoningEffort: effort,
-        judgeModel: plan.judgeModel, judgeReasoningEffort: plan.judgeEffort,
-        answerRunner: runModelRunner(answerState, runDir, opts.dependencies?.turnRunner, true, armId),
-        judgeRunner: runModelRunner(state, runDir, opts.dependencies?.turnRunner),
-        srcRepoDir: armState.repoDir,
-        headCommit,
-        qaItems,
-        workDir: path.join(gradeRoot, 'qa-' + randomUUID()),
-        publicRoot: opts.studioRoot,
-        identities: [...Object.values(state.arms).flatMap(a => [a.armId, a.displayName]),
-          runHarness(runDir, state).displayName, state.harness, state.config.model],
-      });
-      handoffUsage = qaOut.requests;
-      handoffQa = qaOut.unavailable ? { ...handoffQa, unavailable: qaOut.unavailable } : {
-        passed: qaOut.passed,
-        total: qaOut.total,
-        citationValidityRate: qaOut.citationValidityRate,
-        scores: qaOut.scores,
-      };
+      if (qaQuotaExhausted) {
+        progress('handoff-qa');
+        handoffUsage = { model: plan.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
+        handoffQa = { ...handoffQa, unavailable: qaQuotaExhausted };
+      } else {
+        progress('handoff-qa');
+        const model = runModel(runDir, state, state.config.model);
+        const effort = defaultJudgeEffort(model);
+        // Bridges and external harnesses read the pinned parameters directly.
+        const answerState = model.paramsSchema.properties.reasoningEffort && effort ? {
+          ...state, config: { ...state.config, reasoningEffort: effort,
+            modelParams: { ...state.config.modelParams, reasoningEffort: effort } },
+        } : state;
+        const qaOut = await runBlindHandoffQa({
+          abortSignal: opts.abortSignal,
+          codexHome: state.codexHomeDir, judgeHome,
+          model: state.config.model, agentReasoningEffort: effort,
+          judgeModel: plan.judgeModel, judgeReasoningEffort: plan.judgeEffort,
+          answerRunner: runModelRunner(answerState, runDir, opts.dependencies?.turnRunner, true, armId),
+          judgeRunner: runModelRunner(state, runDir, opts.dependencies?.turnRunner),
+          srcRepoDir: armState.repoDir,
+          headCommit,
+          qaItems,
+          workDir: path.join(gradeRoot, 'qa-' + randomUUID()),
+          publicRoot: opts.studioRoot,
+          identities: [...Object.values(state.arms).flatMap(a => [a.armId, a.displayName]),
+            runHarness(runDir, state).displayName, state.harness, state.config.model],
+        });
+        if (qaOut.quotaExhausted) qaQuotaExhausted = qaOut.quotaExhausted;
+        handoffUsage = qaOut.requests;
+        handoffQa = qaOut.unavailable ? { ...handoffQa, unavailable: qaOut.unavailable } : {
+          passed: qaOut.passed,
+          total: qaOut.total,
+          citationValidityRate: qaOut.citationValidityRate,
+          scores: qaOut.scores,
+        };
+      }
     }
 
     // The audit log includes cancelled attempts. Only the current attempt or a
