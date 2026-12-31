@@ -1,6 +1,6 @@
 import { codexHarness, externalHarness, type TurnOptions, type TurnResult, type TurnRunner } from './harness.js';
 import { defaultHarness } from './harness-contract.js';
-import { runHarness } from './harness-registry.js';
+import { isExternalHarness, runHarness } from './harness-registry.js';
 import { describeHarness, registeredHarness, verifyBinary } from './harness-runtime.js';
 import { retryTurn } from './backoff.js';
 import { CompatibilityError, modelFindings } from './compatibility.js';
@@ -144,7 +144,7 @@ export function runModelRunner(state: RunState, runDir: string, override?: TurnR
   const resolve = (id: string) => runModel(dir, state, id);
   if (!agent) return modelRunner(resolve, override);
   const record = runHarness(dir, state);
-  if (record.id !== defaultHarness) {
+  if (isExternalHarness(record)) {
     const model = resolve(state.config.model);
     requireValid(model.runner === 'harness' && armId && Object.hasOwn(state.arms, armId), 'Missing harness model or arm.');
     return externalHarness(record, model, { dir, armId, docker: state.isolationMode === 'docker',

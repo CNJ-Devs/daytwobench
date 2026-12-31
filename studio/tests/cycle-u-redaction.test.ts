@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { harnessTemplate } from '../src/core/harness-contract.js';
-import type { HarnessDefinition } from '../src/core/harness-registry.js';
+import type { ExternalHarnessDefinition } from '../src/core/harness-registry.js';
 import type { VerdictReport } from '../src/core/types.js';
 
 let root: string;
@@ -29,7 +29,7 @@ async function collisions(...extra: string[]) {
   }
   return home;
 }
-const spec: HarnessDefinition = { ...harnessTemplate, args: [...harnessTemplate.args], resumeArgs: [...harnessTemplate.resumeArgs] };
+const spec: ExternalHarnessDefinition = { ...harnessTemplate, args: [...harnessTemplate.args], resumeArgs: [...harnessTemplate.resumeArgs] };
 const failed = { type: 'item.completed', item: { type: 'command_execution', status: 'failed', command: 'echo failed', exit_code: 0 } };
 const cancelled = { type: 'turn.cancelled', usage: { input_tokens: 5, output_tokens: 2 } };
 
@@ -130,7 +130,7 @@ describe('protocol fields and private payloads', () => {
     expect(clean({ name: 'failed', text: 'completed', id: 'failed' })).toEqual({
       name: '[REDACTED]', text: '[REDACTED]', id: '[REDACTED]',
     });
-    const mapped: HarnessDefinition = { ...spec, events: 'mapped-jsonl', fields: { sessionId: 'meta.id', text: 'status' } };
+    const mapped: ExternalHarnessDefinition = { ...spec, events: 'mapped-jsonl', fields: { sessionId: 'meta.id', text: 'status' } };
     expect(JSON.parse(cleanStdout('{"meta":{"id":"failed"},"status":"failed"}', filter, mapped)))
       .toEqual({ meta: { id: 'failed' }, status: '[REDACTED]' });
     expect(cleanStdout('plain failed', filter)).toBe('plain [REDACTED]');

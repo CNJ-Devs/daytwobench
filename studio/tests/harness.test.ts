@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HarnessSchema, HarnessStore, checkHarness, runHarness, saveHarness, detectHarness } from '../src/core/harness-registry.js';
+import { HarnessSchema, HarnessStore, checkHarness, isExternalHarness, runHarness, saveHarness, detectHarness } from '../src/core/harness-registry.js';
 import { runOfflineAgent } from '../src/core/harness-seatbelt.js';
 import { createReworkForge, withForge } from '../src/forge/runtime.js';
 import { emptyForge } from '../src/forge/forge-cli.mjs';
@@ -689,7 +689,9 @@ it.each(['opencode', 'claude-code'])('trips the provisional token limit during t
   const steps: number[] = [];
   const agent = new ScriptedCodex();
   agent.run = async opts => {
-    const stream = new HarnessEvents(new HarnessStore(root).get(id), null, ev => opts.onEvent?.(ev), opts.cwd, opts.onUsageProgress);
+    const spec = new HarnessStore(root).get(id);
+    if (!isExternalHarness(spec)) throw Error();
+    const stream = new HarnessEvents(spec, null, ev => opts.onEvent?.(ev), opts.cwd, opts.onUsageProgress);
     for (let i = 0; i < 3 && !opts.abortSignal?.aborted; i++) {
       steps.push(i);
       stream.line(JSON.stringify(id === 'opencode'
@@ -801,7 +803,9 @@ it.each(['length', 'content-filter'])('returns a terminal OpenCode finish reason
   const { externalHarness } = await import('../src/core/harness.js');
   const agent = ModelSchema.parse(modelRecord('remote', 'openai-chat', 'https://fixture.invalid'));
   if (agent.runner !== 'harness') throw Error();
-  const harness = externalHarness(new HarnessStore(root).get('opencode'), agent, { dir: root, armId: 'one', docker: true });
+  const spec = new HarnessStore(root).get('opencode');
+  if (!isExternalHarness(spec)) throw Error();
+  const harness = externalHarness(spec, agent, { dir: root, armId: 'one', docker: true });
   const run = vi.spyOn(await import('../src/core/docker.js'), 'runDockerTurn').mockImplementation(async (_opts, _ctx, line) => {
     line(JSON.stringify({ type: 'text', sessionID: 's', part: { text: 'Partial' } }));
     line(JSON.stringify({ type: 'step_finish', part: { reason, tokens: { input: 12 } } }));
@@ -862,7 +866,9 @@ it('pins Codex beside the current node executable outside PATH', async () => {
 });
 
 it.each(['', 'Finished'])('drops OpenCode text before a same-step tool, leaving %j', text => {
-  const stream = new HarnessEvents(new HarnessStore(root).get('opencode'), null, () => {}, root);
+  const spec = new HarnessStore(root).get('opencode');
+  if (!isExternalHarness(spec)) throw Error();
+  const stream = new HarnessEvents(spec, null, () => {}, root);
   const send = (type: string, part: object) => stream.line(JSON.stringify({ type, part }));
   send('text', { text: 'Working' });
   send('tool_use', { tool: 'read', state: { status: 'completed', input: { path: 'file' } } });

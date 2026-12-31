@@ -1456,3 +1456,159 @@ it('canonicalizes symlinked or /tmp workRoot in mutationAudit before generating 
   expect(res.status).toBe(1);
   expect(() => audit.verify(1)).not.toThrow();
 });
+
+it('accepts an in-test Node TAP TypeError while blocking module-load and loader TypeErrors', async () => {
+  qualityFixture();
+  write(source('seed/src/calc.mjs'), 'export const value = 1;\nexport const payload = () => (value === 1 ? { code: 1 } : null);\n');
+  write(source('seed/src/calc.test.mjs'), [
+    "import test from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import { payload } from './calc.mjs';",
+    "test('handles vendor payload', () => { assert.equal(payload().code, 1); });",
+  ].join('\n'));
+  const inTest = await selfTestTrack(track);
+  expect(inTest.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(inTest.checks.find(c => c.id === 'fault_injection')?.status).toBe('PASS');
+
+  const fault = source('graders/faults.mjs');
+  const originalFault = fs.readFileSync(fault, 'utf8');
+  write(fault, originalFault.replace("replace('1;', '2;')", "replace('1;', '1; const broken = null; broken.code;')"));
+  const topLevel = await selfTestTrack(track);
+  expect(topLevel.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(topLevel.checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+
+  write(fault, originalFault);
+  write(source('seed/src/calc.test.mjs'), [
+    "import test from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "test('loader failure inside test', async () => { if (value !== 1) await import('#missing-subpath'); });",
+  ].join('\n'));
+  const loaderInTest = await selfTestTrack(track);
+  expect(loaderInTest.checks.find(c => c.id === 'seed_verification')?.status).toBe('PASS');
+  expect(loaderInTest.checks.find(c => c.id === 'fault_injection')?.status).toBe('BLOCK');
+}, 60000);
+
+it('anchors Node TAP TypeError checks to block indentation and rejects module-load or hook crashes', async () => {
+  qualityFixture();
+  const { mutationAudit } = await import('../src/grader/mutation-audit.js');
+  const { spawnSync } = await import('node:child_process');
+  const baseCalc = 'export const value = 1;\n';
+  write(source('seed/src/calc.mjs'), baseCalc);
+  const runAudit = (testCode: string, mutantCalc: string, extraFiles: Record<string, string> = {}, testCmd = 'node --test src/calc.test.mjs') => {
+    const work = path.join(root, 'tap-audit-' + Math.random().toString(36).slice(2));
+    const cleanSeed = path.join(work, 'clean-seed');
+    const seed = path.join(work, 'seed');
+    const out = path.join(work, 'out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.cpSync(source('seed'), cleanSeed, { recursive: true });
+    write(path.join(cleanSeed, 'src/calc.test.mjs'), testCode);
+    for (const [rel, content] of Object.entries(extraFiles)) write(path.join(cleanSeed, rel), content);
+    initRepoFromSeed(cleanSeed, seed);
+    fs.rmSync(path.join(track, '.d2b-mutation-audit.mjs'), { force: true });
+    const audit = mutationAudit(track, cleanSeed, out, testCmd, seed);
+    const mutant = path.join(out, 'run');
+    fs.cpSync(seed, mutant, { recursive: true });
+    write(path.join(mutant, 'src/calc.mjs'), mutantCalc);
+    const res = spawnSync('/bin/sh', ['-c', audit.command], { cwd: mutant, encoding: 'utf8' });
+    return { audit, res };
+  };
+
+  // Spoofed failureType inside hookFailed multiline error must still BLOCK.
+  const hook = runAudit([
+    "import { before, test } from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "before(() => { if (value !== 1) throw new TypeError(\"boom\\nfailureType: 'testCodeFailure'\"); });",
+    "test('ok', () => {});",
+  ].join('\n'), 'export const value = 2;\n');
+  expect(hook.res.status).toBe(1);
+  expect(() => hook.audit.verify(1)).toThrow();
+
+  // Dynamic import top-level TypeError must BLOCK via node:internal/modules/ stack frame.
+  const dynImport = runAudit([
+    "import test from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "test('dynamic import crash', async () => { if (value !== 1) await import('./helper.mjs'); });",
+  ].join('\n'), 'export const value = 2;\n', {
+    'src/helper.mjs': 'const broken = null; broken.code;\n',
+  });
+  expect(dynImport.res.status).toBe(1);
+  expect(() => dynImport.audit.verify(1)).toThrow();
+
+  // Legitimate in-test TypeError containing exitCode: in its message must PASS.
+  const msgWithExit = runAudit([
+    "import test from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "test('in-test TypeError with exitCode line', () => { if (value !== 1) throw new TypeError('bad\\nexitCode: 99'); });",
+  ].join('\n'), 'export const value = 2;\n');
+  expect(msgWithExit.res.status).toBe(1);
+  expect(() => msgWithExit.audit.verify(1)).not.toThrow();
+
+  // Legitimate in-test ERR_INVALID_ARG_TYPE inside a nested subtest must PASS.
+  const nested = runAudit([
+    "import test from 'node:test';",
+    "import path from 'node:path';",
+    "import { value } from './calc.mjs';",
+    "test('outer', async t => { await t.test('inner', () => { if (value !== 1) path.join(123); }); });",
+  ].join('\n'), 'export const value = 2;\n');
+  expect(nested.res.status).toBe(1);
+  expect(() => nested.audit.verify(1)).not.toThrow();
+
+  // Unclosed `  ---` before a genuine testCodeFailure block must not swallow a preceding hookFailed TypeError.
+  const unclosed = runAudit([
+    "import { value } from './calc.mjs';",
+    "if (value !== 1) {",
+    "  process.stdout.write([",
+    "    'TAP version 13',",
+    "    'not ok 1 - unclosed block',",
+    "    '  ---',",
+    "    \"  failureType: 'hookFailed'\",",
+    "    \"  name: 'TypeError'\",",
+    "    'not ok 2 - genuine test failure',",
+    "    '  ---',",
+    "    \"  failureType: 'testCodeFailure'\",",
+    "    \"  error: 'boom'\",",
+    "    \"  code: 'ERR_TEST_FAILURE'\",",
+    "    \"  name: 'TypeError'\",",
+    "    '  stack: |-',",
+    "    '    TestContext.<anonymous> (file:///app/calc.test.mjs:1:1)',",
+    "    '  ...',",
+    "    '',",
+    "  ].join('\\n'));",
+    "  process.exit(1);",
+    "}",
+  ].join('\n'), 'export const value = 2;\n', {}, 'node src/calc.test.mjs');
+  expect(unclosed.res.status).toBe(1);
+  expect(() => unclosed.audit.verify(1)).toThrow();
+
+  // In-process --experimental-test-isolation=none top-level TypeError must BLOCK.
+  const iso = runAudit([
+    "import test from 'node:test';",
+    "import { value } from './calc.mjs';",
+    "test('ok', () => { if (value !== 1) throw new Error('fail'); });",
+  ].join('\n'), 'export const value = 1; const x = null; x.y;\n', {}, 'node --test --experimental-test-isolation=none --test-reporter=tap src/calc.test.mjs');
+  expect(iso.res.status).toBe(1);
+  expect(() => iso.audit.verify(1)).toThrow();
+
+  // CRLF TAP output with an in-test TypeError must PASS.
+  const crlf = runAudit([
+    "import { value } from './calc.mjs';",
+    "if (value !== 1) {",
+    "  process.stdout.write([",
+    "    'TAP version 13',",
+    "    'not ok 1 - crlf type error',",
+    "    '  ---',",
+    "    \"  failureType: 'testCodeFailure'\",",
+    "    \"  error: 'bad'\",",
+    "    \"  code: 'ERR_TEST_FAILURE'\",",
+    "    \"  name: 'TypeError'\",",
+    "    '  stack: |-',",
+    "    '    TestContext.<anonymous> (file:///app/calc.test.mjs:1:1)',",
+    "    '  ...',",
+    "    '',",
+    "  ].join('\\r\\n'));",
+    "  process.exit(1);",
+    "}",
+  ].join('\n'), 'export const value = 2;\n', {}, 'node src/calc.test.mjs');
+  expect(crlf.res.status).toBe(1);
+  expect(() => crlf.audit.verify(1)).not.toThrow();
+}, 60000);

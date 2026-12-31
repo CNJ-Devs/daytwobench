@@ -42,7 +42,17 @@ const mappings = z.object({
   fileEdited: field.optional(), fileRead: field.optional(), error: field.optional(),
 }).strict();
 
-const harnessFields = z.object({
+const nativeHarnessFields = z.object({
+  schemaVersion: z.literal(1),
+  id: z.literal(defaultHarness),
+  displayName: text,
+  executable: z.literal('codex'),
+  protocol: z.literal('openai-responses'),
+  events: z.literal('normalized-jsonl'),
+  providerEnv: z.object({ baseUrl: z.literal('OPENAI_BASE_URL') }).strict(),
+}).strict();
+
+const externalHarnessFields = z.object({
   schemaVersion: z.literal(1), id: HarnessId, displayName: text, executable: program,
   protocol: z.enum(protocols),
   events: z.enum(['normalized-jsonl', 'claude-jsonl', 'opencode-jsonl', 'mapped-jsonl']),
@@ -54,7 +64,12 @@ const harnessFields = z.object({
     apiKey: envName.refine(k => /_(?:API_KEY|TOKEN)$/.test(k)).optional(),
   }).strict().optional(),
 }).strict();
-export type HarnessDefinition = z.infer<typeof harnessFields>;
+export type NativeHarnessDefinition = z.infer<typeof nativeHarnessFields>;
+export type ExternalHarnessDefinition = z.infer<typeof externalHarnessFields>;
+export type HarnessDefinition = NativeHarnessDefinition | ExternalHarnessDefinition;
+export function isExternalHarness(record: HarnessDefinition): record is ExternalHarnessDefinition {
+  return 'args' in record;
+}
 
 export function portableHarness(spec: HarnessDefinition, root: string) {
   // Only an exact, public built-in is independent of local redaction.
@@ -63,11 +78,13 @@ export function portableHarness(spec: HarnessDefinition, root: string) {
   // Provider bindings are validated environment names. Filter their string values
   // separately so that the field named apiKey is never mistaken for a secret.
   const portable = publicOutput(spec, root);
-  if (spec.providerEnv?.apiKey) portable.providerEnv!.apiKey = publicOutput(spec.providerEnv.apiKey, root);
+  if (isExternalHarness(spec) && spec.providerEnv?.apiKey && isExternalHarness(portable) && portable.providerEnv) {
+    portable.providerEnv.apiKey = publicOutput(spec.providerEnv.apiKey, root);
+  }
   return portable;
 }
 
-function checkBindings(value: HarnessDefinition, ctx: z.RefinementCtx) {
+function checkBindings(value: ExternalHarnessDefinition, ctx: z.RefinementCtx) {
   const all = [...value.args, ...value.resumeArgs];
   if (!value.resumeArgs.some(a => a.includes('{{sessionId}}')) || value.args.some(a => a.includes('{{sessionId}}')) ||
       (value.events === 'mapped-jsonl') !== !!value.fields ||
@@ -80,30 +97,41 @@ function checkBindings(value: HarnessDefinition, ctx: z.RefinementCtx) {
 
 // Built-in constants and frozen copies have a fixed identity on every host.
 // Only operator-supplied definitions must pass local credential and path checks.
-const builtinSchema = harnessFields.extend({ id: z.enum(builtInHarnesses) }).superRefine(checkBindings);
-export const HarnessSchema = harnessFields.superRefine(checkBindings).superRefine((value, ctx) => {
+const nativeBuiltinSchema = nativeHarnessFields;
+const externalBuiltinSchema = externalHarnessFields.extend({ id: z.enum(['claude-code', 'opencode']) }).superRefine(checkBindings);
+export const HarnessSchema = externalHarnessFields.superRefine(checkBindings).superRefine((value, ctx) => {
   if (![value.displayName, ...value.args, ...value.resumeArgs].every(portableLine) ||
       JSON.stringify(portableHarness(value, path.sep)) !== JSON.stringify(value)) {
     ctx.addIssue({ code: 'custom', message: 'Use portable harness fields.' });
   }
 });
 
-const builtin = [
-  { id: defaultHarness, displayName: 'Codex CLI', executable: 'codex', protocol: 'openai-responses',
-    events: 'normalized-jsonl', args: ['exec', '--json', '-m', '{{model}}'], resumeArgs: ['resume', '{{sessionId}}'],
-    providerEnv: { baseUrl: 'OPENAI_BASE_URL' } },
-  { id: 'claude-code', displayName: 'Claude Code', executable: 'claude', protocol: 'anthropic-messages',
-    events: 'claude-jsonl', args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
-      '--disallowedTools', 'WebFetch,WebSearch', '--strict-mcp-config', '--setting-sources', 'user', '--model', '{{model}}'],
-    resumeArgs: ['--resume', '{{sessionId}}'], providerEnv: { baseUrl: 'ANTHROPIC_BASE_URL', apiKey: 'ANTHROPIC_API_KEY' } },
-  { id: 'opencode', displayName: 'OpenCode', executable: 'opencode', protocol: 'openai-chat',
-    events: 'opencode-jsonl', args: ['run', '--format', 'json', '--model', 'studio/{{model}}'],
-    resumeArgs: ['--session', '{{sessionId}}'], providerEnv: { baseUrl: 'OPENAI_BASE_URL' } },
-].map(v => builtinSchema.parse({ schemaVersion: 1, ...v }));
+const builtin: readonly HarnessDefinition[] = [
+  nativeBuiltinSchema.parse({
+    schemaVersion: 1, id: defaultHarness, displayName: 'Codex CLI', executable: 'codex',
+    protocol: 'openai-responses', events: 'normalized-jsonl',
+    providerEnv: { baseUrl: 'OPENAI_BASE_URL' },
+  }),
+  ...[
+    { id: 'claude-code', displayName: 'Claude Code', executable: 'claude', protocol: 'anthropic-messages',
+      events: 'claude-jsonl', args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
+        '--disallowedTools', 'WebFetch,WebSearch', '--strict-mcp-config', '--setting-sources', 'user', '--model', '{{model}}'],
+      resumeArgs: ['--resume', '{{sessionId}}'], providerEnv: { baseUrl: 'ANTHROPIC_BASE_URL', apiKey: 'ANTHROPIC_API_KEY' } },
+    { id: 'opencode', displayName: 'OpenCode', executable: 'opencode', protocol: 'openai-chat',
+      events: 'opencode-jsonl', args: ['run', '--format', 'json', '--model', 'studio/{{model}}'],
+      resumeArgs: ['--session', '{{sessionId}}'], providerEnv: { baseUrl: 'OPENAI_BASE_URL' } },
+  ].map(v => externalBuiltinSchema.parse({ schemaVersion: 1, ...v })),
+];
 export const builtIn = (id: string) => builtInHarnesses.some(key => key === id);
-export const builtInDefinition = (id: string) => builtin.find(h => h.id === id);
+export function builtInDefinition(id: typeof defaultHarness): NativeHarnessDefinition;
+export function builtInDefinition(id: 'claude-code' | 'opencode'): ExternalHarnessDefinition;
+export function builtInDefinition(id: string): HarnessDefinition | undefined;
+export function builtInDefinition(id: string): HarnessDefinition | undefined {
+  return builtin.find(h => h.id === id);
+}
 export function harnessDigest(record: HarnessDefinition) {
-  const schema = builtIn(record.id) ? builtinSchema : HarnessSchema;
+  const schema = record.id === defaultHarness ? nativeBuiltinSchema
+    : builtIn(record.id) ? externalBuiltinSchema : HarnessSchema;
   return hashBuffer(JSON.stringify(schema.parse(record)));
 }
 export const harnessSandboxes = (h: HarnessDefinition): SandboxMode[] =>
@@ -173,9 +201,11 @@ export function runHarness(dir: string, state: Pick<RunState, 'config' | 'harnes
   const raw = readLocalFile(path.join(dir, 'harness.json'), 64 * 1024);
   requireValid(raw, 'Missing frozen harness definition.');
   const value = JSON.parse(raw);
-  const record = isRecord(value) && typeof value.id === 'string' && builtIn(value.id)
-    ? builtinSchema.parse(value)
-    : builtIn(id) ? HarnessSchema.parse(value) : checkHarness(value);
+  const record = isRecord(value) && value.id === defaultHarness
+    ? nativeBuiltinSchema.parse(value)
+    : isRecord(value) && typeof value.id === 'string' && builtIn(value.id)
+      ? externalBuiltinSchema.parse(value)
+      : builtIn(id) ? HarnessSchema.parse(value) : checkHarness(value);
   requireValid(id === state.harness && record.id === id && harnessDigest(record) === state.harnessDigest &&
     (!builtIn(id) || harnessDigest(builtInDefinition(id)!) === state.harnessDigest), 'Harness snapshot changed.');
   return record;

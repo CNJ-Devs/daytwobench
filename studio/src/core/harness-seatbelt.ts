@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { TurnOptions } from './harness.js';
-import type { HarnessDefinition } from './harness-registry.js';
+import type { ExternalHarnessDefinition } from './harness-registry.js';
 import { hostProgram } from './harness-registry.js';
 import { spawnManaged } from './process.js';
 import { checkedDirectory, readLocalFile } from './safe-files.js';
@@ -15,7 +15,7 @@ import { requireValid } from './packs.js';
 
 // There is no host loopback exception. Only a fully offline CLI can use this path.
 // Provider-backed external agents must use the networkless Docker stdio bridge.
-export async function runOfflineAgent(spec: HarnessDefinition, opts: TurnOptions, arm: string,
+export async function runOfflineAgent(spec: ExternalHarnessDefinition, opts: TurnOptions, arm: string,
   onLine: (line: string) => void, onError: (line: string) => void) {
   const program = hostProgram(spec);
   requireValid(process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec') && program &&

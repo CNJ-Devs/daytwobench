@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { TurnOptions } from './harness.js';
 import { defaultHarness } from './harness-contract.js';
 import { isTurnEnd, turnReceipt } from './harness-events.js';
-import type { HarnessDefinition } from './harness-registry.js';
+import type { ExternalHarnessDefinition } from './harness-registry.js';
 import { isRecord, optionalJson } from './input.js';
 import { readField } from './model-contract.js';
 import type { HarnessModel, ModelParameters } from './models.js';
@@ -21,7 +21,7 @@ import { checkedDirectory, readLocalFile } from './safe-files.js';
 import { version } from './release-info.js';
 
 export const defaultDockerImage = 'daytwobench-studio:' + version;
-type ExternalTurn = { record: HarnessDefinition; model: HarnessModel; params?: ModelParameters; runtimeDigest?: string };
+type ExternalTurn = { record: ExternalHarnessDefinition; model: HarnessModel; params?: ModelParameters; runtimeDigest?: string };
 export function selectedImage() {
   const image = process.env.DAYTWOBENCH_DOCKER_IMAGE ?? defaultDockerImage;
   if (!/^[a-z0-9][a-z0-9._-]{0,120}(:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,100})?$/.test(image))
@@ -245,7 +245,7 @@ const actionFields = ['type', 'status', 'reason', 'severity', 'exit_code', 'exit
 const eventFields = [...actionFields, 'subtype', 'thread_id', 'session_id', 'sessionID'];
 const blockFields = ['type', 'id', 'name', 'tool_use_id'];
 
-export function cleanStdout(line: string, clean: ReturnType<typeof dockerProvider>['clean'], spec?: HarnessDefinition) {
+export function cleanStdout(line: string, clean: ReturnType<typeof dockerProvider>['clean'], spec?: ExternalHarnessDefinition) {
   const raw = optionalJson(line);
   if (!isRecord(raw)) return clean(line);
   const protocol = spec?.events ?? 'normalized-jsonl';
