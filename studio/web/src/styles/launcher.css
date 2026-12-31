@@ -30,7 +30,7 @@
   .agent-tools p { color: var(--secondary); font-size: 13px; }
   .agent-tools .output { max-height: 250px; }
   .agent-tools .output:focus-visible { outline-offset: 1px; }
-  .workflow-status { display: inline-flex; align-items: center; gap: 3px; }
+  .workflow-status { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; }
   .workflow-status .info-trigger { flex: none; }
   .workflow-status .ready[data-missing=true] { color: var(--secondary); }
   .workflow-tools { border-bottom: 1px solid var(--border); }
@@ -93,12 +93,18 @@
   .card-body .item-subtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .card-body code { color: var(--secondary); font-size: 11px; }
   .card-body .arm-icon { width: 28px; height: 28px; }
+  .arm-card-head { display: flex; align-items: center; gap: 10px; padding: 14px 42px 0 14px; min-width: 0; }
+  .arm-card-head .card-body { padding: 0; flex: 1; min-width: 0; }
+  .arm-card-head .card-body > :first-child { padding-right: 0; }
+  .arm-card-head .arm-icon { width: 28px; height: 28px; }
   .card-meta { font-size: 12px; color: var(--secondary); margin-top: auto; padding-top: 7px; gap: 6px; }
+  .rail-card > .card-meta { padding: 8px 14px 14px; }
+  .rail-card:has(.workflow-status) > .card-meta { padding-bottom: 10px; }
   .card-meta [data-slot=badge] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .rail-card .workflow-status { margin: -5px 14px 12px; }
-  .rail-card .workflow-status .info-trigger { position: relative; }
+  .rail-card .workflow-status .info-trigger { position: relative; z-index: 1; }
   .card-check { position: absolute; right: 4px; top: 5px; width: 36px; height: 36px; border-radius: 50%;
-    display: grid; place-items: center; }
+    display: grid; place-items: center; z-index: 1; }
   .card-check:disabled { cursor: not-allowed; opacity: .55; }
   .expand-modal { width: calc(100vw - 80px); max-width: 1120px; height: calc(100dvh - 80px); max-height: 780px;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); padding: 0; gap: 0; overflow: hidden; }
@@ -134,9 +140,9 @@
   .runtime-row .harness-trigger { justify-content: start; }
   .harness-trigger svg:last-child { margin-left: auto; }
   .quota-setting { padding-left: 18px; border-left: 1px solid var(--border); }
-  .quota-setting > button { border: 1px solid var(--input); gap: 6px; }
+  .quota-setting > button { border: 1px solid var(--input); background: var(--card); padding-inline: 10px; justify-content: flex-start; gap: 6px; }
   .quota-setting > button::after { content: attr(aria-label); overflow: hidden; text-overflow: ellipsis; }
-  .parallel-field .row { gap: 5px; justify-content: flex-start; }
+  .parallel-field .row { gap: 5px; justify-content: flex-start; min-height: 24px; }
   .parallel-field output { margin-left: auto; }
   .launch-settings [data-slot=field], .sheet-fields [data-slot=field] { min-width: 0; gap: 7px; }
   .launch-settings [data-slot=field-label], .launch-settings h3, .sheet-fields [data-slot=field-label] {

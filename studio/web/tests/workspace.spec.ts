@@ -86,7 +86,7 @@ test('toolbar glyphs and tablet configuration rows share their visible center li
       for (const [a, b] of [
         ['.language-switch', '.header-tools > .theme-switch'], ['.server-label i', '.language-switch'],
         ['.task-panel .expand', '.task-panel .rail-actions > button:last-child'], ['#model', '#model + button'],
-        ['#profileId', '#profileId + button'], ['#sandbox', '.harness-trigger'], ['.quota-setting button', '#parallel [role=slider]'],
+        ['#profileId', '#profileId + button'], ['#sandbox', '.harness-trigger'], ['.quota-setting > button', '#parallel [role=slider]'],
         ['#parallel-label', '.parallel-field output'], ['#parallel [role=slider]', '[data-slot=slider-track]'],
       ]) if (Math.abs(centerY(a) - centerY(b)) > 0.5) problems.push(a + ' and ' + b);
       for (const selector of ['.task-panel .expand', '#profileId', '#sandbox', '.task-panel .rail-actions > button:last-child']) {

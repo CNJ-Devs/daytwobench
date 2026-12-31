@@ -9,7 +9,7 @@ import { HarnessSettings } from '@/components/HarnessSettings';
 import { armFindings, modelFindings, poWarnings, setFindings } from '../../../src/core/compatibility';
 import { CatalogActions, RestoreCatalog, useReason, type Hidden } from '@/components/CatalogActions';
 import { useI18n } from '@/i18n';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, History, ListChecks, Maximize2,
   Play, RotateCcw, ScanLine, SlidersHorizontal, Workflow,
@@ -44,6 +44,22 @@ const defaults = { ...launchDefaults, isolationMode: launchDefaults.isolationMod
 const human = '@human';
 const follow = '@main';
 const chooseReady = (adapters: AdapterInfo[]) => adapters.filter(a => a.vendor.ready).map(a => a.id);
+
+function moveRadio(event: KeyboardEvent<HTMLElement>, onChange: (value: string) => void) {
+  const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+    : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  if (!delta || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('[role=radio]') : null;
+  if (!target || !event.currentTarget.contains(target)) return;
+  const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=radio]:not(:disabled)')];
+  const index = radios.indexOf(target);
+  if (index < 0 || radios.length < 2) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const next = radios[(index + delta + radios.length) % radios.length];
+  next.focus();
+  onChange(next.value);
+}
 
 export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAdapters, refreshTracks: refreshCatalog }: {
   tracks: TrackInfo[]; adapters: AdapterInfo[]; runs: RunState[]; onCreated: (run: RunState) => void;
@@ -341,7 +357,7 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
         const checked = item.trackId === selectedId;
         const active = checked && !expanded;
         return <>
-          <DialogInfo track={item} active={active} label={label} subtitle={subtitle}
+          <DialogInfo track={item} active={active} subtitle={subtitle}
             onCatalog={id => { refreshAll(); if (id || checked) chooseSet(id ?? ''); }}>
             <strong>{label}</strong><code>{code}</code>
             <span className="item-subtitle" id={active ? 'set-subtitle' : undefined}>{subtitle || apiLabel(item.description)}</span>
@@ -366,15 +382,17 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
         const label = labels.get(a.id)!;
         const control = a.id === DEFAULT_ARM_ID;
         return <>
-          <button className="card-body" aria-label={t('inspectArm', { name: label })}
-            onClick={event => inspect({ adapter: a, trigger: event.currentTarget })}>
-            <span className="arm-name"><ArmAvatar id={a.id} name={label} size={28}
+          <div className="arm-card-head">
+            <ArmAvatar id={a.id} name={label} size={28}
               icon={control || a.color ? <ArmIcon id={a.id} color={a.color} /> : undefined} />
-              <strong translate="no" title={label}>{label}</strong></span>
-            <span className="card-meta"><Badge variant="secondary">{control ? t('baseline') : apiLabel(a.paradigm)}</Badge>
-              <code>{control ? t('builtIn') : apiLabel(a.vendor.version.replace('snapshot-', '').slice(0, 10))}</code>
-            </span>
-          </button>
+            <button className="card-body" aria-label={t('inspectArm', { name: label })}
+              onClick={event => inspect({ adapter: a, trigger: event.currentTarget })}>
+              <strong translate="no" title={label}>{label}</strong>
+            </button>
+          </div>
+          <span className="card-meta"><Badge variant="secondary">{control ? t('baseline') : apiLabel(a.paradigm)}</Badge>
+            <code>{control ? t('builtIn') : apiLabel(a.vendor.version.replace('snapshot-', '').slice(0, 10))}</code>
+          </span>
           <WorkflowStatus adapter={a} />
           <button className="card-check" id={expanded ? undefined : 'arm-' + a.id} role="checkbox" aria-label={label}
             aria-checked={checked} disabled={!!busy || !a.vendor.ready}
@@ -469,8 +487,9 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
             <div className="field-heading"><h3>{t('reworkRounds')}</h3>{tip(t('reworkRounds'), t('reworkInfo'))}</div>
             <RadioGroup.Root className="rounds" aria-label={t('reworkRounds')} disabled={!!busy}
               value={String(config.reworkEnabled ? config.maxReworkRounds : 0)}
-              onValueChange={value => patch({ reworkEnabled: value !== '0', maxReworkRounds: Number(value) })}>
-              {['0', '1', '2'].map(value => <RadioGroup.Item key={value} value={value}>{value}</RadioGroup.Item>)}
+              onValueChange={value => patch({ reworkEnabled: value !== '0', maxReworkRounds: Number(value) })}
+              onKeyDownCapture={event => moveRadio(event, value => patch({ reworkEnabled: value !== '0', maxReworkRounds: Number(value) }))}>
+              {(['0', '1', '2'] as const).map(value => <RadioGroup.Item key={value} value={value}>{value}</RadioGroup.Item>)}
             </RadioGroup.Root>
           </div>
           <div className="test-choice">
@@ -575,15 +594,18 @@ function RunRows({ runs }: { runs: RunState[] }) {
   </div>;
 }
 
-function DialogInfo({ track, onCatalog, active, label, subtitle, children }: {
-  track: TrackInfo; onCatalog: (id?: string) => void; active: boolean; label: string; subtitle?: string; children: ReactNode;
+function DialogInfo({ track, onCatalog, active, subtitle, children }: {
+  track: TrackInfo; onCatalog: (id?: string) => void; active: boolean; subtitle?: string; children: ReactNode;
 }) {
   const { t, apiLabel } = useI18n();
   const [open, setOpen] = useState(false);
   return <Sheet open={open} onOpenChange={setOpen}>
     <SheetTrigger asChild>
-      <button className="card-body" id={active ? 'track' : undefined} aria-label={t('setDetails') + ' · ' + label}
-        aria-describedby={active && subtitle ? 'set-subtitle' : undefined}>{children}</button>
+      <button className="card-body" id={active ? 'track' : undefined}
+        aria-describedby={active && subtitle ? 'set-subtitle' : undefined}>
+        {children}
+        <span className="sr-only"> · {t('setDetails')}</span>
+      </button>
     </SheetTrigger>
     <SheetContent><SheetHeader><SheetTitle>{track.title}</SheetTitle><SheetDescription>{apiLabel(track.description)}</SheetDescription></SheetHeader>
       {!track.custom && <CatalogActions kind="set" id={track.trackId} finish={id => { setOpen(false); onCatalog(id); }} />}
@@ -649,7 +671,8 @@ function CatalogRail<T>({ title, icon, items, itemKey, keywords, searchLabel, se
       <p role="status" className="empty-set">{t(query || !choose ? 'noCatalogMatches' : 'noTracks')}</p>;
     const props = { className: expanded ? 'catalog-grid' : 'rail', ref: expanded ? undefined : rail,
       onScroll: expanded ? undefined : measure, 'aria-label': title };
-    return choose && visible.length ? <RadioGroup.Root {...props} value={value} onValueChange={choose}>{content}</RadioGroup.Root>
+    return choose && visible.length ? <RadioGroup.Root {...props} value={value} onValueChange={choose}
+      onKeyDownCapture={event => moveRadio(event, choose)}>{content}</RadioGroup.Root>
       : <div {...props} role="group">{content}</div>;
   }
   return <section className={choose ? 'panel task-panel' : 'panel workflow-panel'} aria-label={title}>
