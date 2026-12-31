@@ -743,12 +743,17 @@ X-Example-Session = "session-secret"
     expect(response.write).toHaveBeenCalledWith('ok');
     const args = codexArgs({ resume: 'abc', model: 'test', effort: 'high' }, 7777);
     expect(args.slice(0, 5)).toEqual(['exec', '--sandbox', 'danger-full-access', 'resume', 'abc']);
+    expect(args.slice(args.indexOf('--disable'), args.indexOf('--disable') + 2)).toEqual(['--disable', 'defer_async_user_messaging']);
+    expect(args).not.toContain('features.defer_async_user_messaging=false');
     expect(args.join(' ')).toContain('http://127.0.0.1:7777');
     expect(args.join(' ')).not.toContain('service_tier=');
     const fast = { model: 'test', effort: 'max', serviceTier: 'fast', reasoningSummary: 'concise', verbosity: 'high' };
-    expect(codexArgs(fast, 7777)).toEqual(expect.arrayContaining([
+    const fastArgs = codexArgs(fast, 7777);
+    expect(fastArgs).toEqual(expect.arrayContaining([
       'service_tier="fast"', 'model_reasoning_summary="concise"', 'model_verbosity="high"',
     ]));
+    expect(fastArgs.slice(fastArgs.indexOf('--disable'), fastArgs.indexOf('--disable') + 2)).toEqual(['--disable', 'defer_async_user_messaging']);
+    expect(fastArgs).not.toContain('features.defer_async_user_messaging=false');
     expect(() => codexArgs({ ...fast, serviceTier: 'unlisted' }, 7777)).toThrow(/speed/);
     expect(() => codexArgs({ ...fast, reasoningSummary: 'unlisted' }, 7777)).toThrow(/summary/);
   });

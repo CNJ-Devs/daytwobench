@@ -26,6 +26,7 @@ export function codexArgs(init, port) {
   args.push('-m', init.model, '-c', 'model_reasoning_effort=' + JSON.stringify(init.effort),
     '-c', 'model_provider="daytwobench"', '-c', 'approval_policy="never"',
     '-c', 'features.hooks=false', '-c', 'features.skip_host_skill_discovery=true',
+    '--disable', 'defer_async_user_messaging',
     '-c', 'shell_environment_policy.inherit="all"');
   for (const [key, value] of Object.entries(provider)) {
     args.push('-c', 'model_providers.daytwobench.' + key + '=' + JSON.stringify(value));

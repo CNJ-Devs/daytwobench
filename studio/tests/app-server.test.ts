@@ -216,6 +216,7 @@ describe('Codex app-server stdio', () => {
       'app-server', '--stdio', '-c', 'features.hooks=false', '-c', 'approval_policy="never"', '-c', 'features.default_mode_request_user_input=true',
       '-c', 'model_reasoning_effort=high', '-c', 'features.skip_host_skill_discovery=true',
     ] });
+    expect(launch.argv).not.toContain('defer_async_user_messaging');
     expect(init).toMatchObject({ method: 'initialize', params: { capabilities: { experimentalApi: true } } });
     expect(ready).toEqual({ method: 'initialized' });
     const cwd = path.join(root, 'work');
