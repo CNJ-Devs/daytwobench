@@ -82,7 +82,7 @@ function formatUserInputQuestion(question: string, header?: string | null, optio
   const hasPrefix = (prefix: string) =>
     lowerQuestion.startsWith(prefix) && (lowerQuestion.length === prefix.length || !/[a-z0-9]/i.test(lowerQuestion[prefix.length]));
   const redundant = !lowerHeader || hasPrefix(lowerHeader) || hasPrefix(`[${lowerHeader}]`);
-  const body = redundant ? trimmedQuestion : `[${trimmedHeader}]\n${trimmedQuestion}`;
+  const body = redundant ? question.trimEnd() : `[${trimmedHeader}]\n${trimmedQuestion}`;
   const choices = options?.map(o => `- ${o.label} (${o.description})`) ?? [];
   return [body, ...choices].join('\n');
 }
