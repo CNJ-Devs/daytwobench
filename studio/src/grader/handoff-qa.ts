@@ -158,7 +158,7 @@ export async function runBlindHandoffQa(opts: {
   const requests = { model: opts.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
   let failure: string | undefined;
   let unavailable: z.infer<typeof HandoffResultSchema>['unavailable'];
-  let quotaExhausted: boolean = false;
+  let quotaExhausted: 'answer-failed' | 'judge-failed' | undefined;
   const ids = new Set(opts.qaItems.map(item => item.id));
   async function ask<T extends typeof answer | typeof score>(row: T, prompt: string) {
     const judge = row === score;
@@ -201,7 +201,7 @@ export async function runBlindHandoffQa(opts: {
       opts.abortSignal?.throwIfAborted();
       if (error instanceof Error && error.name === 'AbortError') throw error;
       if (isExecutionFaultError(error) && error.fault.category === 'provider_limit' && error.fault.reason === 'quota_exhausted') {
-        quotaExhausted = true;
+        quotaExhausted = judge ? 'judge-failed' : 'answer-failed';
       }
       return failed(error instanceof Error && error.name === 'TimeoutError');
     }
@@ -210,7 +210,7 @@ export async function runBlindHandoffQa(opts: {
     if (!res.ok || res.timedOut || res.cancelled || res.protocolError) {
       if (!res.timedOut && !res.cancelled && !res.protocolError &&
           providerLimitReason(res.errors.join(' '), false, res.status) === 'quota_exhausted') {
-        quotaExhausted = true;
+        quotaExhausted = judge ? 'judge-failed' : 'answer-failed';
       }
       return failed(res.timedOut);
     }
@@ -296,7 +296,7 @@ ${qList}`;
   fs.rmSync(cloneDir, { recursive: true, force: true });
   return {
     unavailable,
-    ...(quotaExhausted ? { quotaExhausted: true as const } : {}),
+    ...(quotaExhausted && { quotaExhausted }),
     passed: scores.filter((s) => s.passed).length,
     total: scores.length,
     citationValidityRate: totalCitations > 0 ? validCitationCount / totalCitations : null,

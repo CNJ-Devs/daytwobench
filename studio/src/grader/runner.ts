@@ -589,7 +589,7 @@ async function evaluate(opts: GradeOptions, state: RunState,
     checksPerformed.rework = 'skipped';
   }
 
-  let qaQuotaExhausted = false;
+  let qaQuotaExhausted: 'answer-failed' | 'judge-failed' | undefined;
   for (const { armState, unstarted, compromised, progress, taskResults, trace, lastCommit } of deliveries) {
     opts.abortSignal?.throwIfAborted();
     const { armId } = armState;
@@ -606,6 +606,12 @@ async function evaluate(opts: GradeOptions, state: RunState,
         const tRes = taskResults[task.id];
         const rec = armState.tasks[index];
         if (tRes.passed || !rec.postCommit) continue;
+        if (qaQuotaExhausted) {
+          throw new ExecutionFaultError(
+            { category: 'provider_limit', reason: 'quota_exhausted' },
+            'Provider quota exhausted.',
+          );
+        }
 
         const point = verifiedPrefix(armState, index + 1);
         let currentCommit = point.postCommit;
@@ -773,8 +779,9 @@ async function evaluate(opts: GradeOptions, state: RunState,
     }
     if (runQa && !compromised() && headCommit && qaItems.length > 0) {
       if (qaQuotaExhausted) {
+        progress('handoff-qa');
         handoffUsage = { model: plan.judgeModel, answer: emptyUsage(), judge: emptyUsage() };
-        handoffQa = { ...handoffQa, unavailable: 'answer-failed' };
+        handoffQa = { ...handoffQa, unavailable: qaQuotaExhausted };
       } else {
         progress('handoff-qa');
         const model = runModel(runDir, state, state.config.model);
@@ -799,7 +806,7 @@ async function evaluate(opts: GradeOptions, state: RunState,
           identities: [...Object.values(state.arms).flatMap(a => [a.armId, a.displayName]),
             runHarness(runDir, state).displayName, state.harness, state.config.model],
         });
-        if (qaOut.quotaExhausted) qaQuotaExhausted = true;
+        if (qaOut.quotaExhausted) qaQuotaExhausted = qaOut.quotaExhausted;
         handoffUsage = qaOut.requests;
         handoffQa = qaOut.unavailable ? { ...handoffQa, unavailable: qaOut.unavailable } : {
           passed: qaOut.passed,
