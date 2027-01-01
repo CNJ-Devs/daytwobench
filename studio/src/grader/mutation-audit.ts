@@ -309,7 +309,8 @@ const runnerInvocationError =
   /^(?:\\/(?:usr\\/)?bin\\/)?(?:sh|bash|dash|zsh):(?:\\d+:)? [^\\n]{0,200}(?:unexpected end of file|unterminated quoted string)/m
     .test(output) ||
   /^(?:\\/(?:usr\\/)?bin\\/)?(?:sh|bash|dash|zsh):(?:\\d+:)? [^\\n]{0,200}parse error near/m.test(output) ||
-  (pythonUsage && (/^Unknown option: -/m.test(output) || /^Argument expected for the -[A-Za-z] option$/m.test(output))) ||
+  (pythonUsage &&
+    (/^unknown option:? -/im.test(output) || /^Argument expected for the -[A-Za-z] option$/m.test(output))) ||
   /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: (?:can't open file |No module named )/im.test(output) ||
   /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: (?:unrecognized|unknown) option/im.test(output) ||
   /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: error: (?:unrecognized arguments|invalid choice|argument )/im

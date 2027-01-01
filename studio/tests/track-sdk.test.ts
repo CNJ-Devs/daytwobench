@@ -1663,6 +1663,7 @@ it('rejects runner CLI, shell, missing-entrypoint, zero-test, and reserved-exit 
   const syntheticDiagnostics = [
     '/bin/sh: 1: Bad substitution',
     "zsh:1: parse error near `then'",
+    'unknown option --bad-opt-xyz\nusage: python3 [option] ...',
     'ERROR: usage: pytest [options]',
     'INTERNALERROR> Traceback (most recent call last):',
     'collected 0 items',
