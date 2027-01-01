@@ -1612,3 +1612,169 @@ it('anchors Node TAP TypeError checks to block indentation and rejects module-lo
   expect(crlf.res.status).toBe(1);
   expect(() => crlf.audit.verify(1)).not.toThrow();
 }, 60000);
+
+it('rejects runner CLI, shell, missing-entrypoint, zero-test, and reserved-exit failures', async () => {
+  qualityFixture();
+  const { mutationAudit } = await import('../src/grader/mutation-audit.js');
+  const { spawnSync } = await import('node:child_process');
+  write(source('seed/src/calc.mjs'), 'export const value = 1;\n');
+  const runCase = (testCmd: string, files: Record<string, string> = {}) => {
+    const work = path.join(root, 'runner-audit-' + Math.random().toString(36).slice(2));
+    const cleanSeed = path.join(work, 'clean-seed');
+    const seed = path.join(work, 'seed');
+    const out = path.join(work, 'out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.cpSync(source('seed'), cleanSeed, { recursive: true });
+    for (const [rel, content] of Object.entries(files)) write(path.join(cleanSeed, rel), content);
+    initRepoFromSeed(cleanSeed, seed);
+    fs.rmSync(path.join(track, '.d2b-mutation-audit.mjs'), { force: true });
+    const audit = mutationAudit(track, cleanSeed, out, testCmd, seed);
+    const mutant = path.join(out, 'run');
+    fs.cpSync(seed, mutant, { recursive: true });
+    write(path.join(mutant, 'src/calc.mjs'), 'export const value = 2;\n');
+    const res = spawnSync('/bin/sh', ['-c', audit.command], { cwd: mutant, encoding: 'utf8' });
+    return { audit, res };
+  };
+  const emitAndExit = (text: string, code = 1) => ({
+    'src/calc.test.mjs': `process.stderr.write(${JSON.stringify(text + '\n')});\nprocess.exit(${code});\n`,
+  });
+
+  // Real subprocess invocation failures (CLI usage, wrapped exit-1, shell, Python, missing test file).
+  const realFailures = [
+    ['node --test-isolation=none src/calc.test.mjs', { 'src/calc.test.mjs': '' }],
+    ['node --test-isolation=none src/calc.test.mjs; exit 1', { 'src/calc.test.mjs': '' }],
+    ['node --test src/nonexistent.test.mjs', {}],
+    ['/bin/sh -c "if then"', {}],
+    ['/bin/sh -c "echo \\${foo:}"', {}],
+    ['python3 --bad-opt-xyz', {}],
+    ['python3 -m', {}],
+    ['python3 src/missing.py', {}],
+    ['python3 -m nonexistent_module_xyz', {}],
+    ['python3 -m unittest --bad-opt-xyz', {}],
+  ] as const;
+  for (const [cmd, files] of realFailures) {
+    const { audit, res } = runCase(cmd, files);
+    expect(res.status, cmd).toBeGreaterThan(0);
+    expect(res.status, cmd).toBeLessThan(125);
+    expect(() => audit.verify(1), cmd).toThrow();
+  }
+
+  // Synthetic multi-runner invocation / zero-test diagnostics exiting 1.
+  const syntheticDiagnostics = [
+    '/bin/sh: 1: Bad substitution',
+    "zsh:1: parse error near `then'",
+    'unknown option --bad-opt-xyz\nusage: python3 [option] ...',
+    'ERROR: usage: pytest [options]',
+    'INTERNALERROR> Traceback (most recent call last):',
+    'collected 0 items',
+    '=== no tests ran in 0.01s ===',
+    'flag provided but not defined: -bogus\nUsage of /tmp/go-build123/pkg.test:',
+    'go: go.mod file not found in current directory',
+    'go notacmd: unknown command',
+    "error: unexpected argument '--foo' found\nUsage: cargo test [OPTIONS]",
+    'error: no such command: `notacmd`\nhelp: view all installed commands with `cargo --list`',
+    'error: could not find `Cargo.toml` in `/app`',
+    'CACError: Unknown option `--bogus`\nvitest/2.0.0',
+    '● Unrecognized CLI Option(s): bogus',
+    'No tests found, exiting with code 1',
+    'No test files found, exiting with code 1',
+    'npm error Missing script: "test"',
+    'ERR_PNPM_NO_SCRIPT  Missing script: test',
+    '\u2009ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND\u2009 No package.json was found',
+  ];
+  for (const diag of syntheticDiagnostics) {
+    const { audit, res } = runCase('node src/calc.test.mjs', emitAndExit(diag, 1));
+    expect(res.status, diag).toBe(1);
+    expect(() => audit.verify(1), diag).toThrow();
+  }
+
+  // Reserved CLI exit code 64 (EX_USAGE) must BLOCK even without a diagnostic line.
+  const exUsage = runCase('node src/calc.test.mjs', { 'src/calc.test.mjs': 'process.exit(64);\n' });
+  expect(exUsage.res.status).toBe(64);
+  expect(() => exUsage.audit.verify(1)).toThrow();
+
+  // False-positive safety: quoted CLI text and unanchored diagnostic inside ERR_ASSERTION must PASS,
+  // including when the YAML block contains a 0-space blank line.
+  const quotedAssertion = runCase('node src/calc.test.mjs', {
+    'src/calc.test.mjs': [
+      'process.stdout.write([',
+      "  'TAP version 13',",
+      "  'not ok 1 - quotes cli text',",
+      "  '  ---',",
+      "  \"  failureType: 'testCodeFailure'\",",
+      "  '  error: |-',",
+      "  '    command not found',",
+      "  '',",
+      "  \"    node: bad option: --foo\",",
+      "  \"  code: 'ERR_ASSERTION'\",",
+      "  '  ...',",
+      "  '',",
+      "].join('\\n'));",
+      'process.exit(1);',
+    ].join('\n'),
+  });
+  expect(quotedAssertion.res.status).toBe(1);
+  expect(() => quotedAssertion.audit.verify(1)).not.toThrow();
+
+  // False-positive safety: "Could not find '...'" logged alongside real TAP output must PASS.
+  const loggedNotFound = runCase('node --test --test-reporter=tap src/calc.test.mjs', {
+    'src/calc.test.mjs': [
+      "import test from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { value } from './calc.mjs';",
+      "test('logs lookup miss', () => {",
+      "  console.log(\"Could not find 'user-1'\");",
+      '  assert.equal(value, 1);',
+      '});',
+    ].join('\n'),
+  });
+  expect(loggedNotFound.res.status).toBe(1);
+  expect(() => loggedNotFound.audit.verify(1)).not.toThrow();
+
+  // False-positive safety: custom test script exiting 2 or Mocha-style failure count 9 must PASS,
+  // and generic CLI-SUT errors without runner banners must PASS.
+  // (Lines starting with bare `error:` are already rejected by the pre-existing Error: diagnostic rule.)
+  const falsePositiveCases = [
+    ['assertion mismatch: expected 1 got 2', 2],
+    ['9 failing', 9],
+    ['Unknown option: --my-sut-flag', 1],
+    ['flag provided but not defined: -my-sut-flag', 1],
+    ['CACError: Unknown option `--my-sut-flag`', 1],
+  ] as const;
+  for (const [msg, code] of falsePositiveCases) {
+    const resCase = runCase('node src/calc.test.mjs', emitAndExit(msg, code));
+    expect(resCase.res.status, msg).toBe(code);
+    expect(() => resCase.audit.verify(1), msg).not.toThrow();
+  }
+
+  // TAP ERR_ASSERTION spoofing: non-assertion testCodeFailure quoting code: 'ERR_ASSERTION'
+  // alongside an unanchored invalid marker (`command not found`) must NOT strip error: and must BLOCK.
+  const spoofedAssertion = runCase('node src/calc.test.mjs', {
+    'src/calc.test.mjs': [
+      'process.stdout.write([',
+      "  'TAP version 13',",
+      "  'not ok 1 - spoofed assertion',",
+      "  '  ---',",
+      "  \"  failureType: 'testCodeFailure'\",",
+      "  '  error: |-',",
+      "  '    command not found',",
+      "  \"    code: 'ERR_ASSERTION'\",",
+      "  '  ...',",
+      "  '',",
+      "].join('\\n'));",
+      'process.exit(1);',
+    ].join('\n'),
+  });
+  expect(spoofedAssertion.res.status).toBe(1);
+  expect(() => spoofedAssertion.audit.verify(1)).toThrow();
+
+  // ReDoS guard: unclosed YAML block followed by many indented blank lines must finish immediately.
+  const redosGuard = runCase('node src/calc.test.mjs', {
+    'src/calc.test.mjs': [
+      "process.stdout.write('  ---\\n' + '  \\n'.repeat(50) + 'assertion failed\\n');",
+      'process.exit(1);',
+    ].join('\n'),
+  });
+  expect(redosGuard.res.status).toBe(1);
+  expect(() => redosGuard.audit.verify(1)).not.toThrow();
+}, 60000);
