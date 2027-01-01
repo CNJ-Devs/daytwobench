@@ -200,9 +200,34 @@ const status = run.error || run.signal || run.status === null ? 125 : run.status
 // YAML assertion values may quote diagnostics as data, including block scalars.
 let valueIndent = -1;
 const tap = (String(run.stderr) + '\\n' + String(run.stdout)).replace(
-  /^([ \\t]+)---\\r?\\n[\\s\\S]*?^\\1\\.\\.\\.[ \\t]*$/gm, block =>
-    /^[ \\t]+code: ['"]?ERR_ASSERTION['"]?\\s*$/m.test(block)
-      ? block.replace(/^([ \\t]+)error: (?:[|>][-+]?\\r?\\n(?:\\1[ \\t][^\\n]*\\n|\\r?\\n)*|[^\\n]*)/m, '') : block);
+  /^([ \\t]+)---[ \\t]*\\r?\\n(?:(?:^\\1(?!---[ \\t]*\\r?$|\\.\\.\\.[ \\t]*\\r?$)[^\\n]*|^(?!\\1)[ \\t]*\\r?)\\n)*^\\1\\.\\.\\.[ \\t]*\\r?$/gm,
+  (block, indent) => {
+    const lines = block.split(/\\r?\\n/);
+    let code = null;
+    for (const line of lines) {
+      if (!line.startsWith(indent + 'code:')) continue;
+      if (code !== null) return block;
+      code = line.slice(indent.length + 5).trim().replace(/^(['"])(.*)\\1$/, '$2');
+    }
+    if (code !== 'ERR_ASSERTION') return block;
+    const outLines = [];
+    let inError = false;
+    for (const line of lines) {
+      if (inError) {
+        const ws = line.search(/\\S/);
+        if (ws < 0 || ws > indent.length) continue;
+        inError = false;
+      }
+      if (line.startsWith(indent + 'error:')) {
+        const rest = line.slice(indent.length + 6).trim();
+        if (/^(?:[|>][-+]?\\d*|[|>][1-9]\\d*[-+]?)$/.test(rest)) inError = true;
+        continue;
+      }
+      outLines.push(line);
+    }
+    return outLines.join('\\n');
+  }
+);
 const output = tap.split(/\\r?\\n/).filter(line => {
   const indent = line.search(/\\S/);
   if (indent < 0 || (valueIndent >= 0 && indent > valueIndent)) return false;
@@ -274,11 +299,41 @@ const goFailure = output.split('\\n').some(line => {
 const startup = /^(?:# )?Node\\.js v\\d+\\.\\d+\\.\\d+/m.test(diagnostics) &&
   /^(?:# )?(?:node:internal\\/|(?:file:\\/\\/|\\/).+:\\d+|\\s+at .+ \\(node:internal\\/)/m.test(diagnostics) &&
   !/^(?:# )?AssertionError\\b/m.test(diagnostics);
-const invalid = startup || goFailure || /^\\s*(?:failureType: ['"]?(?:testTimeoutFailure|cancelledByParent|testAborted)|# cancelled [1-9])/m.test(output) ||
+const pythonUsage = /^usage: [^\\n]*python/im.test(output) || /Try \`python -h'/i.test(output);
+const runnerInvocationError =
+  /^Could not find '[^'\\n]+'$/.test(output.trim()) ||
+  /^node: (?:bad option:|invalid value for |missing argument for |unknown option\\b)/m.test(output) ||
+  /^node: \\S+ (?:requires an argument|is not allowed in NODE_OPTIONS)/m.test(output) ||
+  /^(?:\\/(?:usr\\/)?bin\\/)?(?:sh|bash|dash|zsh):(?:\\d+:)? [^\\n]{0,200}(?:syntax error|Syntax error:|[Bb]ad substitution)/m
+    .test(output) ||
+  /^(?:\\/(?:usr\\/)?bin\\/)?(?:sh|bash|dash|zsh):(?:\\d+:)? [^\\n]{0,200}(?:unexpected end of file|unterminated quoted string)/m
+    .test(output) ||
+  /^(?:\\/(?:usr\\/)?bin\\/)?(?:sh|bash|dash|zsh):(?:\\d+:)? [^\\n]{0,200}parse error near/m.test(output) ||
+  (pythonUsage && (/^Unknown option: -/m.test(output) || /^Argument expected for the -[A-Za-z] option$/m.test(output))) ||
+  /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: (?:can't open file |No module named )/im.test(output) ||
+  /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: (?:unrecognized|unknown) option/im.test(output) ||
+  /^(?:[^\\n:]{0,200}\\/)?python[\\d.]*(?: -m [^\\n:]{1,100})?: error: (?:unrecognized arguments|invalid choice|argument )/im
+    .test(output) ||
+  /^(?:ERROR: usage:|pytest: error:|INTERNALERROR>)|^=+ no tests ran in |^collected 0 items\\b/m.test(output) ||
+  (/^flag provided but not defined: -/m.test(output) &&
+    (/^Usage of [^\\n]*\\.test:/m.test(output) || /^flag provided but not defined: -test\\./m.test(output))) ||
+  /^(?:no Go files in |pattern [^\\n]{1,200} matches no packages|go \\S+: unknown command$)/m.test(output) ||
+  /^go(?: test)?: (?:unknown (?:flag|subcommand)|go\\.mod file not found|cannot find main module)/m.test(output) ||
+  (/^error: (?:unexpected argument |unrecognized subcommand )/m.test(output) && /^Usage: cargo\\b/m.test(output)) ||
+  (/^error: no such command: /m.test(output) && /cargo --list/.test(output)) ||
+  /^error: (?:could not find \`Cargo\\.toml\`|failed to parse manifest\\b|no targets specified in the manifest)/m
+    .test(output) ||
+  (/^CACError: Unknown option\\b/m.test(output) && /\\bvitest\\b/i.test(output)) ||
+  /^(?:● )?Unrecognized CLI (?:Option|Parameter)(?:\\(s\\)|s)?(?:[:\\s]|$)/m.test(output) ||
+  /^No (?:tests|test files) found, exiting with code 1/m.test(output) ||
+  /^(?:npm (?:ERR!|error) Missing script:|[^\\n]{0,120}\\bERR_PNPM_(?:NO_SCRIPT|NO_IMPORTER_MANIFEST_FOUND)\\b)/m
+    .test(output);
+const invalid = startup || goFailure || runnerInvocationError ||
+  /^\\s*(?:failureType: ['"]?(?:testTimeoutFailure|cancelledByParent|testAborted)|# cancelled [1-9])/m.test(output) ||
   /^(?:.*\\berror TS\\d+:|.+:\\d+(?::\\d+)?: (?:fatal )?error:|error: expected )/m.test(output) ||
   /(?:Undefined symbols for architecture|undefined reference to\\b|\\bld:\\s*error:|\\blinker command failed\\b|\\bcollect2:\\s*error:\\s*ld returned\\b)/i.test(output) ||
   /^(?:[ℹ✖]\\s*)?\\s*cancelled\\s+[1-9]|\\btestTimeoutFailure\\b/m.test(output) ||
-  status === 13 || status === 124 || goDiagnostic.test(output) ||
+  status === 13 || status === 64 || status === 124 || goDiagnostic.test(output) ||
   /^(?:timeout: |.*\\b(?:compilation|build) failed:)/im.test(output) || /Detected unsettled top-level await/i.test(output) ||
   /^(?:# )?\\s*(?:E\\s+|name: ['"])?(?:SyntaxError|IndentationError|TabError|RangeError|TypeError|ReferenceError|URIError|EvalError|ImportError|ModuleNotFoundError)(?: \\[ERR_[A-Z0-9_]+\\])?(?::|['"]?\\s*$)/m.test(exceptions) ||
   moduleFailure || /^(?:_*\\s*ERROR collecting |ERROR: .*\\bunittest\\.loader\\._FailedTest\\b|.+:\\d+: in <module>\\s*$)/m.test(output) ||
