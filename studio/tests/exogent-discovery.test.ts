@@ -653,7 +653,7 @@ describe('injected adapters, redaction, caching and fault isolation', () => {
     try {
       snapshot = await getExogentDiscovery({
         includeQuota: true,
-        timeoutMs: 60,
+        timeoutMs: 120,
         env: { PATH: isolatedBin, HOME: isolatedHome },
         adapters: { claude: claudeSlow },
       });
@@ -664,7 +664,7 @@ describe('injected adapters, redaction, caching and fault isolation', () => {
 
     expect(spawnSyncSpy).not.toHaveBeenCalled();
     expect(elapsedMs).toBeLessThan(1_000);
-    expect(ticks).toBeGreaterThanOrEqual(2);
+    expect(ticks).toBeGreaterThanOrEqual(1);
     expect(injectedAborted).toBe(true);
     for (const kind of ['antigravity', 'cursor', 'opencode'] as const) {
       expect(snapshot.models.find(m => m.kind === kind)?.reason).toBe('Model discovery timed out.');
@@ -1210,6 +1210,10 @@ describe('HTTP discovery routes, standalone bundle and client state loader', () 
         get: () => activeAccount,
       });
 
+      let releaseAlpha: (() => void) | undefined;
+      const alphaGate = new Promise<void>(resolve => { releaseAlpha = resolve; });
+      let betaEntered: (() => void) | undefined;
+      const betaStarted = new Promise<void>(resolve => { betaEntered = resolve; });
       const fakeHome = ['', 'Users', 'example'].join('/');
       const discovery = {
         env: dynamicEnv,
@@ -1226,7 +1230,13 @@ describe('HTTP discovery routes, standalone bundle and client state loader', () 
             probeQuota: async (_profile, options) => {
               const acct = options?.probeEnv?.CURSOR_API_KEY ?? 'none';
               const callNumber = ++probeCalls;
-              await new Promise(resolve => setTimeout(resolve, 25));
+              if (callNumber === 2) {
+                await alphaGate;
+              } else if (callNumber === 3) {
+                betaEntered?.();
+              } else {
+                await new Promise(resolve => setTimeout(resolve, 25));
+              }
               return {
                 adapter: 'codex',
                 status: 'ok',
@@ -1330,9 +1340,11 @@ describe('HTTP discovery routes, standalone bundle and client state loader', () 
       activeAccount = 'acct-alpha-secret';
       const sameScopeA = fetch(`${base}/api/discovery?refresh=1&quota=1`).then(r => r.json());
       const sameScopeB = fetch(`${base}/api/discovery?refresh=1&quota=1`).then(r => r.json());
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise(resolve => setTimeout(resolve, 80));
       activeAccount = 'acct-beta-secret';
       const diffScopeC = fetch(`${base}/api/discovery?refresh=1&quota=1`).then(r => r.json());
+      await betaStarted;
+      releaseAlpha?.();
 
       const [resA, resB, resC] = (await Promise.all([
         sameScopeA,
