@@ -26,7 +26,7 @@ export function installCatalogFixture(options: { realDocker?: boolean } = {}) {
     "printf '%s\\n' '" + JSON.stringify({ models }) + "'", '',
   ].join('\n'), { mode: 0o700 });
   // Discovery must not run a developer's installed clients or inspect their daemon.
-  for (const name of ['claude', 'opencode']) {
+  for (const name of ['claude', 'opencode', 'agy', 'cursor-agent']) {
     fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n[ "$*" = "--version" ] || exit 64\necho "fixture 1.2.3"\n', { mode: 0o700 });
   }
   if (!options.realDocker) fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\nexit 69\n', { mode: 0o700 });

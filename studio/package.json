@@ -54,6 +54,7 @@
     "@babel/parser": "^8.1.9",
     "@yarnpkg/parsers": "^3.1.0",
     "adm-zip": "^0.7.0",
+    "exogent": "^0.2.0",
     "mdast-util-from-markdown": "^2.1.0",
     "smol-toml": "^1.9.1",
     "zod": "^3.24.2"

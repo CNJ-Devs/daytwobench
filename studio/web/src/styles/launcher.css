@@ -307,6 +307,54 @@
   .approval-history :is(p, blockquote) { white-space: pre-wrap; margin-block: 8px; }
   .approval-history blockquote { border-inline-start: 2px solid var(--border); padding-inline-start: 10px; }
   .approval-history footer { color: var(--secondary); }
+  .discovery-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--tint);
+    font-size: 12px;
+  }
+  .discovery-label {
+    font-weight: 560;
+    color: var(--foreground);
+  }
+  .discovery-items {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .discovery-pill {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--secondary);
+    line-height: 18px;
+  }
+  .discovery-pill code {
+    font-size: 11.5px;
+    color: var(--secondary);
+  }
+  .discovery-pill[data-detected=true] code {
+    color: var(--foreground);
+    font-weight: 560;
+  }
+  .discovery-note {
+    color: var(--warning);
+    font-size: 12px;
+  }
 }
 
 @layer components {

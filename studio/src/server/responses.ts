@@ -1,4 +1,5 @@
 import type { HarnessChoice } from '../core/harness-contract.js';
+import type { ExogentDiscoverySnapshot, ExogentQuotaDiscovery } from '../core/exogent-discovery.js';
 import type { Profile } from '../core/profiles.js';
 import type { Workflow, WorkflowOrigin } from '../adapters/declarative.js';
 import type { ArmAdapter } from '../adapters/base.js';
@@ -29,12 +30,20 @@ export type AdapterInfo = Pick<ArmAdapter, 'id' | 'displayName' | 'paradigm' | '
   workflow?: Workflow;
   readinessBySandbox?: Record<SandboxMode, Readiness>;
 };
+export type HarnessInfo = HarnessChoice & { quota?: ExogentQuotaDiscovery };
+export type DiscoveryResponse = ExogentDiscoverySnapshot;
 export type CatalogResponses = {
   set: { tracks: TrackInfo[] };
   workflow: { adapters: AdapterInfo[]; sandbox: SandboxMode; syncedAt: null };
   model: { cliAvailable: boolean; models: ModelInfo[]; profileModels?: ModelInfo[] };
-  profile: { profiles: Profile[]; profileDigests: Record<string, string>; builtInIds: readonly string[]; defaultProfileId: string };
-  harness: { harnesses: HarnessChoice[] };
+  profile: {
+    profiles: Profile[];
+    profileDigests: Record<string, string>;
+    builtInIds: readonly string[];
+    defaultProfileId: string;
+  };
+  harness: { harnesses: HarnessInfo[] };
+  discovery: DiscoveryResponse;
 };
 export type ForgeData = ReturnType<typeof inspectForge> & { runId: string; armId: string };
 export type RunDetail = {
