@@ -2,6 +2,7 @@ import { canonical, isRecord } from '../../../src/core/input';
 import { matrixKeys, pageQuery } from '../../../src/grader/view-model';
 import type { RunState } from '../../../src/core/types.js';
 import type { ApiFailure } from '../../../src/core/diagnostics.js';
+import type { CatalogResponses } from '../../../src/server/responses.js';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 export { isLiveRun as active } from '../../../src/core/run-progress.js';
 
@@ -239,6 +240,71 @@ export function useResource<T>(url?: string, options: number | { post?: unknown;
   }, [url, body, revision, interval, version]);
   const current = url && value?.url === url && value.body === body && value.revision === revision ? value : undefined;
   return { data: current?.data, error: current?.error, loading: !!url && !current, refresh };
+}
+
+export function fetchDiscovery(opts?: {
+  refresh?: boolean;
+  quota?: boolean;
+  signal?: AbortSignal;
+}) {
+  const params = new URLSearchParams();
+  if (opts?.refresh) params.set('refresh', '1');
+  if (opts?.quota) params.set('quota', '1');
+  const query = params.toString();
+  const url = query ? `/api/discovery?${query}` : '/api/discovery';
+  return api<CatalogResponses['discovery']>(url, opts?.signal ? { signal: opts.signal } : undefined);
+}
+
+export interface DiscoveryViewState {
+  discovery?: CatalogResponses['discovery'];
+  probing: boolean;
+  failed: boolean;
+}
+
+export function createDiscoveryLoader(
+  onChange: (state: DiscoveryViewState) => void,
+  fetcher: typeof fetchDiscovery = fetchDiscovery,
+) {
+  let current: DiscoveryViewState = { probing: false, failed: false };
+  let activeController: AbortController | null = null;
+  let seq = 0;
+
+  const publish = (patch: Partial<DiscoveryViewState>) => {
+    current = { ...current, ...patch };
+    onChange(current);
+  };
+
+  async function load(refresh = false): Promise<void> {
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
+    const token = ++seq;
+    publish({ probing: true });
+    try {
+      const next = await fetcher({ refresh, quota: true, signal: controller.signal });
+      if (token !== seq) return;
+      if (controller.signal.aborted) {
+        publish({ probing: false });
+        return;
+      }
+      publish({ discovery: next, failed: false, probing: false });
+    } catch {
+      if (token !== seq) return;
+      if (controller.signal.aborted) {
+        publish({ probing: false });
+        return;
+      }
+      publish({ failed: true, probing: false });
+    }
+  }
+
+  function dispose(): void {
+    seq += 1;
+    activeController?.abort();
+    activeController = null;
+  }
+
+  return { load, dispose, getState: () => current };
 }
 
 export const runLink = (run: string) => ({

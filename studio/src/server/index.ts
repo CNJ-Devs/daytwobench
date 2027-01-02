@@ -35,6 +35,13 @@ import { inspectForge, prPatch } from '../forge/inspect.js';
 import { readLocalFile } from '../core/safe-files.js';
 import { HarnessStore, detectHarness } from '../core/harness-registry.js';
 import { harnessCatalog, describeHarness } from '../core/harness-runtime.js';
+import {
+  exogentDiscoveryScopeKey,
+  exogentKindForHarness,
+  getExogentDiscovery,
+  probeExogentQuotas,
+  type ExogentDiscoveryOptions,
+} from '../core/exogent-discovery.js';
 import { ModelStore } from '../core/models.js';
 import { publicModel, type CatalogResponses, type ForgeData, type RunDetail } from './responses.js';
 import { importTrack, customRoot } from '../core/catalog.js';
@@ -125,7 +132,12 @@ function publicEvent(ev: StudioEvent) {
 }
 
 export function createStudioServer(studioRoot: string, opts: {
-  managed?: boolean; detached?: boolean; orchestrator?: BenchOrchestrator; tracksDir?: string; workflowsDir?: string;
+  managed?: boolean;
+  detached?: boolean;
+  orchestrator?: BenchOrchestrator;
+  tracksDir?: string;
+  workflowsDir?: string;
+  discovery?: ExogentDiscoveryOptions;
 } = {}) {
   const orchestrator = opts.orchestrator ?? new BenchOrchestrator(studioRoot, opts.tracksDir, {}, opts.workflowsDir);
   const profiles = new ProfileStore(studioRoot);
@@ -244,6 +256,8 @@ export function createStudioServer(studioRoot: string, opts: {
   const identity = studioIdentity(studioRoot, orchestrator.tracksRoot, orchestrator.workflows.external, opts.managed, orchestrator.registryFile);
   let shuttingDown = false;
   let writes = 0;
+  const discoveryRefreshFlights = new Map<string, Promise<CatalogResponses['discovery']>>();
+  const quotaRefreshFlights = new Map<string, Promise<Awaited<ReturnType<typeof probeExogentQuotas>>>>();
   const backgroundError = (runId: string) => (error: unknown) => {
     try {
       if (isAlreadyActiveError(error) || hasOwner(runId)) return;
@@ -405,9 +419,95 @@ export function createStudioServer(studioRoot: string, opts: {
       const draft = /^\/api\/tracks\/([A-Za-z0-9_-]+)\/draft$/.exec(pathname);
       if (draft && method === 'GET') return sendJson(res, 200, sets.read(draft[1]), 'draft');
       if (draft && method === 'PUT') return ok({ track: await sets.write(await readJsonBody(req, draftLimit), draft[1]) });
-      if (pathname === '/api/harnesses' && method === 'GET') return ok({
-        harnesses: await harnessCatalog(studioRoot),
-      } satisfies CatalogResponses['harness']);
+      const queryFlag = (name: string) => {
+        const raw = searchParams.get(name);
+        return raw === '1' || raw === 'true';
+      };
+      if (pathname === '/api/discovery' && method === 'GET') {
+        const refresh = queryFlag('refresh');
+        const includeQuota = queryFlag('quota');
+        if (!refresh) {
+          return ok(await getExogentDiscovery({
+            ...opts.discovery,
+            refresh: false,
+            includeQuota,
+            root: publicRoots,
+          }) satisfies CatalogResponses['discovery']);
+        }
+        const flightKey = exogentDiscoveryScopeKey({
+          ...opts.discovery,
+          includeQuota,
+        });
+        let flight = discoveryRefreshFlights.get(flightKey);
+        if (!flight) {
+          if (discoveryRefreshFlights.size >= 64) {
+            const oldest = discoveryRefreshFlights.keys().next().value;
+            if (oldest !== undefined) discoveryRefreshFlights.delete(oldest);
+          }
+          flight = getExogentDiscovery({
+            ...opts.discovery,
+            refresh: true,
+            includeQuota,
+            root: publicRoots,
+          }).finally(() => {
+            if (discoveryRefreshFlights.get(flightKey) === flight) {
+              discoveryRefreshFlights.delete(flightKey);
+            }
+          });
+          discoveryRefreshFlights.set(flightKey, flight);
+        }
+        return ok(await flight satisfies CatalogResponses['discovery']);
+      }
+      if (pathname === '/api/harnesses' && method === 'GET') {
+        if (!queryFlag('quota')) {
+          return ok({
+            harnesses: await harnessCatalog(studioRoot),
+          } satisfies CatalogResponses['harness']);
+        }
+        const refresh = queryFlag('refresh');
+        const loadQuotas = () => {
+          if (!refresh) {
+            return probeExogentQuotas({
+              ...opts.discovery,
+              refresh: false,
+              root: publicRoots,
+            });
+          }
+          const quotaKey = exogentDiscoveryScopeKey({
+            ...opts.discovery,
+            includeQuota: true,
+          });
+          let flight = quotaRefreshFlights.get(quotaKey);
+          if (!flight) {
+            if (quotaRefreshFlights.size >= 64) {
+              const oldest = quotaRefreshFlights.keys().next().value;
+              if (oldest !== undefined) quotaRefreshFlights.delete(oldest);
+            }
+            flight = probeExogentQuotas({
+              ...opts.discovery,
+              refresh: true,
+              root: publicRoots,
+            }).finally(() => {
+              if (quotaRefreshFlights.get(quotaKey) === flight) {
+                quotaRefreshFlights.delete(quotaKey);
+              }
+            });
+            quotaRefreshFlights.set(quotaKey, flight);
+          }
+          return flight;
+        };
+        const [catalog, quotas] = await Promise.all([
+          harnessCatalog(studioRoot),
+          loadQuotas(),
+        ]);
+        const byKind = new Map(quotas.map(item => [item.kind, item]));
+        const enriched = catalog.map(entry => {
+          const kind = exogentKindForHarness(entry.id);
+          const quota = kind ? byKind.get(kind) : undefined;
+          return quota ? { ...entry, quota } : entry;
+        });
+        return ok({ harnesses: enriched } satisfies CatalogResponses['harness']);
+      }
       if (pathname === '/api/models' && method === 'GET') {
         const catalog = models.list();
         const hidden = new Set(overrides.list().model);

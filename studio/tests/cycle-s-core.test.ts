@@ -337,7 +337,7 @@ describe('production releases', () => {
   it('ships the original parser license texts with each promoted build', async () => {
     const dir = releasePath(root, (await promote(root)).releaseId);
     const notices = read('THIRD_PARTY_NOTICES.md');
-    for (const dependency of ['smol-toml', 'mdast-util-from-markdown', '@babel/parser', 'adm-zip']) {
+    for (const dependency of ['smol-toml', 'mdast-util-from-markdown', '@babel/parser', 'adm-zip', 'exogent']) {
       const folder = fs.realpathSync(path.join(process.cwd(), 'node_modules', dependency));
       const licenseName = fs.readdirSync(folder).find(name => /^licen[sc]e$/i.test(name));
       expect(licenseName, dependency).toBeTruthy();

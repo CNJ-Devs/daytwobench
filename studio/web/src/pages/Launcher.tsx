@@ -12,7 +12,7 @@ import { useI18n } from '@/i18n';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, History, ListChecks, Maximize2,
-  Play, RotateCcw, ScanLine, SlidersHorizontal, Workflow,
+  Play, RefreshCw, RotateCcw, ScanLine, SlidersHorizontal, Workflow,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ProfileEditor } from '@/components/ProfileEditor';
@@ -37,7 +37,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { filterRuns } from '@/lib/runs';
 import { ArmIcon, Choice, ErrorNote, Status, useRunFilters } from '@/components/shared';
-import { href, navigate, post, RequestFailure, runLink, showPage, useQuery, useResource } from '@/lib/client';
+import {
+  createDiscoveryLoader, type DiscoveryViewState, href, navigate, post, RequestFailure, runLink,
+  showPage, useQuery, useResource,
+} from '@/lib/client';
 import type { AdapterInfo, CatalogResponses, GateReport, ModelParams, RunState, TrackInfo } from '@/types';
 
 const defaults = { ...launchDefaults, isolationMode: launchDefaults.isolationMode as SandboxMode, model: '', judgeModel: '' };
@@ -81,6 +84,15 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
   }, [requested, selectedId]);
   const [config, setConfig] = useState(defaults);
   const [harnessId, chooseHarness] = useState<string>(defaultHarness);
+  const [discoveryState, setDiscoveryState] = useState<DiscoveryViewState>({
+    probing: false,
+    failed: false,
+  });
+  const discoveryLoader = useMemo(() => createDiscoveryLoader(setDiscoveryState), []);
+  useEffect(() => {
+    void discoveryLoader.load(false);
+    return () => discoveryLoader.dispose();
+  }, [discoveryLoader]);
   const clients = useResource<CatalogResponses['harness']>('/api/harnesses');
   const harnesses = clients.data?.harnesses ?? [];
   const harness = harnesses.find(item => item.id === harnessId);
@@ -502,6 +514,13 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
                 : { handoffQaEnabled: true, judgeModel: value === follow ? '' : value })} />
           </div>
         </section>
+        <DiscoveryStrip
+          discovery={discoveryState.discovery}
+          probing={discoveryState.probing}
+          failed={discoveryState.failed}
+          disabled={!!busy}
+          onRefresh={() => void discoveryLoader.load(true)}
+        />
       </div>
       <footer className="launch-footer">
         <span aria-live="polite">{t('trackSummary', { count: num(track ? 1 : 0) })} × {t(count === 1 ? 'oneWorkflow' : 'workflowCount', { count: num(count) })}</span>
@@ -548,6 +567,95 @@ export function Launcher({ tracks, adapters: catalog, runs, onCreated, refreshAd
       </DialogContent>
     </Dialog>
   </div>;
+}
+
+const DISCOVERY_KINDS = ['antigravity', 'cursor', 'opencode', 'claude', 'codex'] as const;
+
+function DiscoveryStrip({
+  discovery,
+  probing,
+  failed,
+  disabled,
+  onRefresh,
+}: {
+  discovery?: CatalogResponses['discovery'];
+  probing: boolean;
+  failed: boolean;
+  disabled: boolean;
+  onRefresh: () => void;
+}) {
+  const { t, num } = useI18n();
+  if (discovery?.enabled === false) return null;
+  if (!discovery && !failed) return null;
+  const quotaSummary = (kind: (typeof DISCOVERY_KINDS)[number]) => {
+    const entry = discovery?.quotas?.find(item => item.kind === kind);
+    if (!entry) return undefined;
+    if (entry.status === 'needs_auth') return t('discoveryNeedsSignIn');
+    if (entry.status !== 'ok') return undefined;
+    if (entry.quotaKind === 'plan_only') return entry.plan || t('discoveryPlanOnly');
+    if (entry.quotaKind === 'usage_stats') {
+      const prompts = entry.usageStats?.prompts;
+      return typeof prompts === 'number'
+        ? t('discoveryUsagePrompts', { count: num(prompts) })
+        : t('discoveryUsageOnly');
+    }
+    if (entry.quotaKind !== 'quota') return undefined;
+    if (entry.exhausted) return t('discoveryQuotaExhausted');
+    const percents = entry.windows
+      .map(w => w.remainingPercent)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (percents.length > 0) {
+      const lowest = Math.round(Math.min(...percents));
+      return t('discoveryQuotaLow', { percent: num(lowest) });
+    }
+    return t('discoveryQuotaReady');
+  };
+  const detectedCount = discovery
+    ? DISCOVERY_KINDS.filter(k => discovery.adapters.some(a => a.kind === k && a.detected)).length
+    : 0;
+  const noticeText = failed ? t(discovery ? 'discoveryRefreshFailed' : 'discoveryUnavailable') : '';
+  const liveText = noticeText
+    || (discovery ? `${t('discoveryTitle')}: ${num(detectedCount)} / ${num(DISCOVERY_KINDS.length)}` : '');
+  return (
+    <div className="discovery-strip" role="group" aria-label={t('discoveryTitle')}>
+      <span className="discovery-label">{t('discoveryTitle')}</span>
+      <span className="sr-only" role="status" aria-live="polite">{liveText}</span>
+      {discovery && (
+        <div className="discovery-items">
+          {DISCOVERY_KINDS.map(kind => {
+            const adapter = discovery.adapters.find(item => item.kind === kind);
+            const detected = Boolean(adapter?.detected);
+            const modelCount = discovery.models.find(item => item.kind === kind)?.models.length ?? 0;
+            const quotaText = detected ? quotaSummary(kind) : undefined;
+            return (
+              <span key={kind} className="discovery-pill" data-detected={detected}>
+                <code translate="no">{kind}</code>
+                {detected && modelCount > 0 && (
+                  <span>{t('discoveryModels', { count: num(modelCount) })}</span>
+                )}
+                {detected && quotaText && <span>{quotaText}</span>}
+                {detected && modelCount === 0 && !quotaText && (
+                  <span>{t('harnessDetected')}</span>
+                )}
+                {!detected && <span>{t('harnessAbsent')}</span>}
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {noticeText && <span className="discovery-note">{noticeText}</span>}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        disabled={probing || disabled}
+        aria-label={t('discoveryRefresh')}
+        title={t('discoveryRefresh')}
+        onClick={onRefresh}
+      >
+        <RefreshCw aria-hidden="true" />
+      </Button>
+    </div>
+  );
 }
 
 function RecentRuns({ runs }: { runs: RunState[] }) {
